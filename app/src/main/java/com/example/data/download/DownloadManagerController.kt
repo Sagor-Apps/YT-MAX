@@ -1,0 +1,201 @@
+package com.example.data.download
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.core.content.FileProvider
+import androidx.documentfile.provider.DocumentFile
+import androidx.work.Constraints
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import com.example.data.local.dao.DownloadDao
+import com.example.data.local.entity.DownloadEntity
+import com.example.data.local.prefs.SettingsDataStore
+import com.example.domain.model.AudioStreamOption
+import com.example.domain.model.DownloadItem
+import com.example.domain.model.DownloadStatus
+import com.example.domain.model.VideoItem
+import com.example.domain.model.VideoStreamOption
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class DownloadManagerController @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val downloadDao: DownloadDao,
+    private val settingsDataStore: SettingsDataStore
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val workManager = WorkManager.getInstance(context)
+
+    fun observeAllDownloads(): Flow<List<DownloadItem>> = downloadDao.observeAll().map { list ->
+        list.map {
+            DownloadItem(
+                id = it.id,
+                videoId = it.videoId,
+                url = it.url,
+                title = it.title,
+                channelName = it.channelName,
+                thumbnailUrl = it.thumbnailUrl,
+                durationSec = it.durationSec,
+                qualityLabel = it.qualityLabel,
+                videoItag = it.videoItag,
+                audioItag = it.audioItag,
+                audioOnly = it.audioOnly,
+                status = it.status,
+                progress = it.progress,
+                downloadedBytes = it.downloadedBytes,
+                totalBytes = it.totalBytes,
+                localFilePath = it.localFilePath,
+                safUri = it.safUri,
+                errorMessage = it.errorMessage,
+                createdAt = it.createdAt
+            )
+        }
+    }
+
+    suspend fun enqueueDownload(
+        video: VideoItem,
+        videoStream: VideoStreamOption?,
+        audioStream: AudioStreamOption?,
+        audioOnly: Boolean
+    ): Long {
+        val qualityLabel = if (audioOnly) {
+            "Audio ${audioStream?.averageBitrate ?: 128} kbps"
+        } else {
+            videoStream?.resolution ?: "Auto"
+        }
+        val estTotal = when {
+            audioOnly -> audioStream?.approxSizeBytes?.coerceAtLeast(0L) ?: 0L
+            videoStream != null && videoStream.isVideoOnly ->
+                (videoStream.approxSizeBytes.coerceAtLeast(0L) + (audioStream?.approxSizeBytes?.coerceAtLeast(0L) ?: 0L))
+            else -> videoStream?.approxSizeBytes?.coerceAtLeast(0L) ?: 0L
+        }
+        val id = downloadDao.insert(
+            DownloadEntity(
+                videoId = video.id,
+                url = video.url,
+                title = video.displayTitle,
+                channelName = video.channelName,
+                thumbnailUrl = video.displayThumbnail,
+                durationSec = video.durationSec,
+                qualityLabel = qualityLabel,
+                videoItag = videoStream?.itag,
+                audioItag = audioStream?.itag,
+                audioOnly = audioOnly,
+                status = DownloadStatus.QUEUED,
+                totalBytes = estTotal
+            )
+        )
+        scheduleNextEligibleDownloads()
+        return id
+    }
+
+    suspend fun pauseDownload(downloadId: Long) {
+        downloadDao.updateStatus(downloadId, DownloadStatus.PAUSED)
+        workManager.cancelUniqueWork(uniqueWorkName(downloadId))
+        scheduleNextEligibleDownloads()
+    }
+
+    suspend fun resumeOrRetryDownload(downloadId: Long) {
+        downloadDao.updateStatus(downloadId, DownloadStatus.QUEUED, errorMessage = null)
+        scheduleNextEligibleDownloads()
+    }
+
+    suspend fun cancelAndDeleteDownload(downloadId: Long) = withContext(Dispatchers.IO) {
+        downloadDao.updateStatus(downloadId, DownloadStatus.CANCELLED)
+        workManager.cancelUniqueWork(uniqueWorkName(downloadId))
+        val entity = downloadDao.getById(downloadId)
+        entity?.localFilePath?.let { path ->
+            runCatching { File(path).delete() }
+        }
+        val partsDir = File(context.filesDir, "download_parts")
+        partsDir.listFiles()?.filter { it.name.startsWith("dl_${downloadId}_") }?.forEach {
+            runCatching { it.delete() }
+        }
+        downloadDao.deleteById(downloadId)
+        scheduleNextEligibleDownloads()
+    }
+
+    fun exportToSafFolder(downloadId: Long, treeUri: Uri, onComplete: (Boolean) -> Unit) {
+        scope.launch {
+            val entity = downloadDao.getById(downloadId)
+            val file = entity?.localFilePath?.let { File(it) }
+            if (file == null || !file.exists()) {
+                withContext(Dispatchers.Main) { onComplete(false) }
+                return@launch
+            }
+            val mime = if (entity.audioOnly) "audio/mp4" else "video/mp4"
+            val ok = runCatching {
+                val dir = DocumentFile.fromTreeUri(context, treeUri) ?: return@runCatching false
+                val doc = dir.createFile(mime, file.name) ?: return@runCatching false
+                context.contentResolver.openOutputStream(doc.uri)?.use { out ->
+                    FileInputStream(file).use { it.copyTo(out) }
+                }
+                true
+            }.getOrDefault(false)
+            withContext(Dispatchers.Main) { onComplete(ok) }
+        }
+    }
+
+    fun buildShareIntent(download: DownloadItem): Intent? {
+        val file = download.localFilePath?.let { File(it) } ?: return null
+        if (!file.exists()) return null
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        return Intent(Intent.ACTION_SEND).apply {
+            type = if (download.audioOnly) "audio/*" else "video/*"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, download.title)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    fun resumePendingOnAppStart() {
+        scope.launch {
+            scheduleNextEligibleDownloads()
+        }
+    }
+
+    private suspend fun scheduleNextEligibleDownloads() {
+        val settings = settingsDataStore.settings.first()
+        val all = downloadDao.getActiveDownloads()
+        val runningCount = all.count { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.MUXING }
+        val slotsAvailable = (settings.maxConcurrentDownloads - runningCount).coerceAtLeast(0)
+        if (slotsAvailable == 0) return
+
+        val queued = all.filter { it.status == DownloadStatus.QUEUED }.take(slotsAvailable)
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(
+                if (settings.downloadWifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+            )
+            .build()
+
+        queued.forEach { dl ->
+            val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+                .setConstraints(constraints)
+                .setInputData(Data.Builder().putLong(DownloadWorker.KEY_DOWNLOAD_ID, dl.id).build())
+                .build()
+            workManager.enqueueUniqueWork(
+                uniqueWorkName(dl.id),
+                ExistingWorkPolicy.KEEP,
+                request
+            )
+        }
+    }
+
+    private fun uniqueWorkName(id: Long) = "ytmax_dl_$id"
+}

@@ -1,0 +1,105 @@
+package com.example.data.extractor
+
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.schabi.newpipe.extractor.downloader.Downloader
+import org.schabi.newpipe.extractor.downloader.Request
+import org.schabi.newpipe.extractor.downloader.Response
+import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * OkHttp-backed NewPipeExtractor Downloader with custom desktop User-Agent,
+ * cookie persistence (including YouTube consent cookie), and transient retry support.
+ */
+class OkHttpExtractorDownloader(
+    private val okHttpClient: OkHttpClient
+) : Downloader() {
+
+    private val cookieStore = ConcurrentHashMap<String, String>().apply {
+        // Bypass EU consent wall for reliable extraction without user sign-in
+        put("youtube.com", "CONSENT=YES+cb; SOCS=CAI")
+    }
+
+    @Throws(IOException::class, ReCaptchaException::class)
+    override fun execute(request: Request): Response {
+        val httpMethod = request.httpMethod()
+        val url = request.url()
+        val headers = request.headers()
+        val dataToSend = request.dataToSend()
+
+        val body = if (dataToSend != null) {
+            val contentType = headers["Content-Type"]?.firstOrNull()
+                ?: "application/json; charset=utf-8"
+            dataToSend.toRequestBody(contentType.toMediaTypeOrNull())
+        } else if (httpMethod.equals("POST", ignoreCase = true) ||
+            httpMethod.equals("PUT", ignoreCase = true)
+        ) {
+            ByteArray(0).toRequestBody(null)
+        } else {
+            null
+        }
+
+        val builder = okhttp3.Request.Builder()
+            .url(url)
+            .method(httpMethod, body)
+            .header("User-Agent", USER_AGENT)
+
+        // Apply stored cookies for YouTube domains if not explicitly set
+        if (!headers.containsKey("Cookie") && url.contains("youtube.com", ignoreCase = true)) {
+            cookieStore["youtube.com"]?.let { builder.header("Cookie", it) }
+        }
+
+        headers.forEach { (headerName, headerValues) ->
+            if (!headerName.equals("User-Agent", ignoreCase = true)) {
+                builder.removeHeader(headerName)
+                headerValues.forEach { value ->
+                    builder.addHeader(headerName, value)
+                }
+            }
+        }
+
+        var lastIoException: IOException? = null
+        val maxAttempts = 2
+        for (attempt in 1..maxAttempts) {
+            try {
+                okHttpClient.newCall(builder.build()).execute().use { okResponse ->
+                    if (okResponse.code == 429) {
+                        throw ReCaptchaException("reCaptcha Challenge requested", url)
+                    }
+                    // Capture updated cookies if sent
+                    val setCookies = okResponse.headers("Set-Cookie")
+                    if (setCookies.isNotEmpty() && url.contains("youtube.com", ignoreCase = true)) {
+                        val merged = setCookies.joinToString("; ") { it.substringBefore(";") }
+                        if (merged.isNotBlank()) {
+                            cookieStore["youtube.com"] = merged
+                        }
+                    }
+
+                    val responseBody = okResponse.body?.string().orEmpty()
+                    val latestUrl = okResponse.request.url.toString()
+                    return Response(
+                        okResponse.code,
+                        okResponse.message,
+                        okResponse.headers.toMultimap(),
+                        responseBody,
+                        latestUrl
+                    )
+                }
+            } catch (e: ReCaptchaException) {
+                throw e
+            } catch (e: IOException) {
+                lastIoException = e
+                if (attempt == maxAttempts) throw e
+            }
+        }
+        throw lastIoException ?: IOException("Unknown network error")
+    }
+
+    companion object {
+        const val USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+    }
+}

@@ -1,0 +1,132 @@
+<resources>
+    <string name="app_name">YT Max</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">হোম</string>
+    <string name="nav_trending">ট্রেন্ডিং</string>
+    <string name="nav_subscriptions">সাবস্ক্রিপশন</string>
+    <string name="nav_library">লাইব্রেরি</string>
+    <string name="nav_downloads">ডাউনলোড</string>
+    <string name="nav_search">সার্চ</string>
+    <string name="nav_settings">সেটিংস</string>
+
+    <!-- Common Actions & States -->
+    <string name="action_retry">আবার চেষ্টা করুন</string>
+    <string name="action_cancel">বাতিল</string>
+    <string name="action_save">সংরক্ষণ</string>
+    <string name="action_delete">মুছুন</string>
+    <string name="action_edit">সম্পাদনা</string>
+    <string name="action_share">শেয়ার</string>
+    <string name="action_copy_link">লিংক কপি</string>
+    <string name="action_undo">পূর্বাবস্থায়</string>
+    <string name="action_close">বন্ধ</string>
+    <string name="action_done">সম্পন্ন</string>
+    <string name="action_play">চালান</string>
+    <string name="action_pause">বিরতি</string>
+    <string name="action_resume">পুনরায় চালু</string>
+    <string name="action_play_all">সব চালান</string>
+    <string name="action_shuffle">শাফল</string>
+    <string name="action_play_next">পরে চালান</string>
+    <string name="action_add_to_queue">কিউতে যোগ</string>
+    <string name="action_add_to_playlist">প্লেলিস্টে যোগ</string>
+    <string name="action_download">ডাউনলোড</string>
+    <string name="action_refresh">রিফ্রেশ</string>
+    <string name="action_back">ফিরুন</string>
+    <string name="action_more">আরও</string>
+    <string name="action_subscribe">সাবস্ক্রাইব</string>
+    <string name="action_subscribed">সাবস্ক্রাইবড</string>
+
+    <!-- Offline & Errors -->
+    <string name="offline_banner">অফলাইন মোড — ক্যাশ এবং ডাউনলোড করা ভিডিও দেখানো হচ্ছে</string>
+    <string name="offline_empty_title">আপনি অফলাইনে আছেন</string>
+    <string name="offline_empty_subtitle">ইন্টারনেটে যুক্ত হোন অথবা ক্যাশ ও ডাউনলোড করা ভিডিও দেখুন।</string>
+    <string name="error_network">ইন্টারনেট সংযোগ নেই। সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।</string>
+    <string name="error_age_restricted">এই ভিডিওটি বয়স-সীমাবদ্ধ হওয়ায় চালানো যাচ্ছে না।</string>
+    <string name="error_region_blocked">নির্বাচিত অঞ্চলে এই ভিডিওটি উপলব্ধ নয়।</string>
+    <string name="error_extraction_failed">ভিডিও তথ্য লোড করা যায়নি।</string>
+    <string name="error_content_unavailable">এই ভিডিও বা চ্যানেলটি আর উপলব্ধ নেই।</string>
+    <string name="error_stream_expired">স্ট্রিম মেয়াদোত্তীর্ণ। রিফ্রেশ করা হচ্ছে…</string>
+    <string name="error_low_storage">স্টোরেজ কম — স্বয়ংক্রিয় ক্যাশিং বন্ধ রাখা হয়েছে।</string>
+
+    <!-- Home & Trending -->
+    <string name="home_continue_watching">দেখা চালিয়ে যান</string>
+    <string name="home_from_subscriptions">সাবস্ক্রিপশনের নতুন ভিডিও</string>
+    <string name="home_trending_now">জনপ্রিয় ভিডিও</string>
+    <string name="home_offline_ready">অফলাইন ও ক্যাশড</string>
+    <string name="trending_region_label">দেশ</string>
+
+    <!-- Search -->
+    <string name="search_hint">ভিডিও, চ্যানেল বা প্লেলিস্ট খুঁজুন…</string>
+    <string name="search_filter_all">সব</string>
+    <string name="search_filter_videos">ভিডিও</string>
+    <string name="search_filter_channels">চ্যানেল</string>
+    <string name="search_filter_playlists">প্লেলিস্ট</string>
+    <string name="search_history_title">সাম্প্রতিক সার্চ</string>
+    <string name="search_clear_history">ইতিহাস মুছুন</string>
+    <string name="search_empty_title">YT Max-এ খুঁজুন</string>
+    <string name="search_empty_subtitle">বিজ্ঞাপন ছাড়াই ভিডিও, চ্যানেল ও প্লেলিস্ট খুঁজুন।</string>
+
+    <!-- Player -->
+    <string name="player_quality">কোয়ালিটি</string>
+    <string name="player_speed">গতি</string>
+    <string name="player_audio_track">অডিও ট্র্যাক</string>
+    <string name="player_subtitles">সাবটাইটেল</string>
+    <string name="player_subtitles_off">বন্ধ</string>
+    <string name="player_audio_only">শুধু অডিও</string>
+    <string name="player_video_mode">ভিডিও মোড</string>
+    <string name="player_sleep_timer">স্লিপ টাইমার</string>
+    <string name="player_sleep_off">বন্ধ</string>
+    <string name="player_pip">পিকচার-ইন-পিকচার</string>
+    <string name="player_queue">প্লেব্যাক কিউ</string>
+    <string name="player_save_queue">কিউ প্লেলিস্ট হিসেবে সংরক্ষণ</string>
+    <string name="player_comments">মন্তব্য</string>
+    <string name="player_related">পরবর্তী ভিডিও</string>
+    <string name="player_description">বিবরণ</string>
+    <string name="player_chapters">অধ্যায়</string>
+    <string name="player_comments_top">সেরা</string>
+    <string name="player_comments_newest">নতুন</string>
+    <string name="player_replies_count">%1$dটি উত্তর</string>
+    <string name="player_speed_2x_hint">২x গতি</string>
+
+    <!-- SponsorBlock -->
+    <string name="sb_skipped_segment">%1$s স্কিপ করা হয়েছে</string>
+    <string name="sb_skip_button">%1$s স্কিপ</string>
+    <string name="sb_settings_title">স্পন্সরব্লক</string>
+
+    <!-- Cache Badges & Manager -->
+    <string name="badge_fully_cached">সম্পূর্ণ ক্যাশড</string>
+    <string name="badge_partially_cached">আংশিক ক্যাশড</string>
+    <string name="badge_downloaded">অফলাইনে উপলব্ধ</string>
+    <string name="cache_manager_title">স্মার্ট প্লেব্যাক ক্যাশ</string>
+    <string name="cache_keep_video">ডাউনলোড হিসেবে সংরক্ষণ</string>
+    <string name="cache_clear_all">সব ক্যাশ মুছুন</string>
+
+    <!-- Downloads -->
+    <string name="downloads_title">ডাউনলোড</string>
+    <string name="downloads_empty">এখনো কোনো ডাউনলোড নেই</string>
+    <string name="downloads_storage_used">ব্যবহৃত স্টোরেজ: %1$s</string>
+    <string name="downloads_choose_format">ডাউনলোড ফরম্যাট</string>
+    <string name="downloads_video_audio">ভিডিও + অডিও</string>
+    <string name="downloads_audio_only">শুধু অডিও</string>
+    <string name="downloads_export_saf">ফোল্ডারে এক্সপোর্ট</string>
+
+    <!-- Library & Playlists -->
+    <string name="library_smart_playlists">স্মার্ট প্লেলিস্ট</string>
+    <string name="library_folders">ফোল্ডার</string>
+    <string name="library_playlists">আপনার প্লেলিস্ট</string>
+    <string name="library_watch_later">পরে দেখুন</string>
+    <string name="library_history">দেখার ইতিহাস</string>
+    <string name="library_import_url">প্লেলিস্ট লিংক ইমপোর্ট</string>
+    <string name="library_create_playlist">নতুন প্লেলিস্ট</string>
+    <string name="library_create_folder">নতুন ফোল্ডার</string>
+    <string name="smart_recently_played">সম্প্রতি দেখা</string>
+    <string name="smart_most_played">সর্বাধিক দেখা</string>
+    <string name="smart_recently_added">সম্প্রতি যোগ করা</string>
+    <string name="smart_downloaded">ডাউনলোডকৃত</string>
+    <string name="smart_cached">ক্যাশড / অফলাইন-প্রস্তুত</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_playback">মিডিয়া প্লেব্যাক</string>
+    <string name="notif_channel_downloads">ডাউনলোড</string>
+    <string name="notif_channel_subscriptions">সাবস্ক্রিপশন আপডেট</string>
+</resources>
