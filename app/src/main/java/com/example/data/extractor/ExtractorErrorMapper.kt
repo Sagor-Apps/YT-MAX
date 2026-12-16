@@ -30,10 +30,17 @@ object ExtractorErrorMapper {
                 throwable.message ?: "This content is unavailable or was deleted.",
                 throwable
             )
-            is ParsingException -> AppError.ExtractionFailed(
-                "Could not parse YouTube page. Updating NewPipeExtractor may be needed.",
-                throwable
+            is ParsingException -> {
+                val detail = throwable.message
+                val causeDetail = throwable.cause?.message
+                val reason = listOfNotNull(detail, causeDetail.takeIf { it != detail })
+                  .joinToString(" — ")
+                  .ifBlank { "no further detail was given" }
+               AppError.ExtractionFailed(
+                  "Could not parse YouTube page ($reason). Updating NewPipeExtractor may be needed.",
+               throwable
             )
+       }
             is UnknownHostException, is SocketTimeoutException, is IOException -> AppError.Network(
                 "Network error while contacting YouTube. Check your connection.",
                 throwable
