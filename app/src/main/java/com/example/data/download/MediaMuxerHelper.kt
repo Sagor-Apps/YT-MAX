@@ -100,10 +100,13 @@ object MediaMuxerHelper {
                 bufferInfo.size = 0
                 break
             }
-            bufferInfo.presentationTimeUs = extractor.sampleTime
-            @Suppress("DEPRECATION")
-            bufferInfo.flags = extractor.sampleFlags
-            muxer.writeSampleData(outputTrackIndex, buffer, bufferInfo)
+            val sampleTime = extractor.sampleTime
+            if (sampleTime >= 0L) {
+                bufferInfo.presentationTimeUs = sampleTime
+                @Suppress("DEPRECATION")
+                bufferInfo.flags = extractor.sampleFlags
+                muxer.writeSampleData(outputTrackIndex, buffer, bufferInfo)
+            }
             if (!extractor.advance()) break
         }
     }

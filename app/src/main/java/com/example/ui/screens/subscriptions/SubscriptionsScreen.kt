@@ -102,7 +102,7 @@ fun SubscriptionsScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    items(subs, key = { it.url }) { ch ->
+                    items(subs.distinctBy { it.url }, key = { it.url }) { ch ->
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
@@ -186,7 +186,7 @@ fun SubscriptionsScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(feed, key = { it.id }) { video ->
+                            items(feed.distinctBy { it.id }, key = { it.id }) { video ->
                                 VideoCard(
                                     video = video,
                                     onClick = { viewModel.playVideo(video) },

@@ -22,6 +22,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -29,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -44,6 +47,7 @@ import com.example.ui.components.DownloadOptionsSheet
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.VideoCard
 import com.example.ui.icons.IconsaxBroken
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -54,6 +58,8 @@ fun SmartPlaylistScreen(
     viewModel: LibraryViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     val videos by when (type) {
         SmartPlaylistType.RECENTLY_PLAYED, SmartPlaylistType.HISTORY -> viewModel.recentlyPlayed
         SmartPlaylistType.MOST_PLAYED -> viewModel.mostPlayed
@@ -67,6 +73,7 @@ fun SmartPlaylistScreen(
     var playlistTargetVideo by remember { mutableStateOf<VideoItem?>(null) }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text(type.title) },
@@ -126,15 +133,24 @@ fun SmartPlaylistScreen(
                     Spacer(Modifier.height(6.dp))
                 }
 
-                items(videos, key = { it.id }) { video ->
+                items(videos.distinctBy { it.id }, key = { it.id }) { video ->
                     VideoCard(
                         video = video,
                         compact = true,
                         onClick = { viewModel.playVideo(video, videos) },
                         onChannelClick = if (video.channelUrl.isNotBlank()) ({ onOpenChannel(video.channelUrl) }) else null,
-                        onPlayNext = { viewModel.playNext(video) },
-                        onAddToQueue = { viewModel.addToQueue(video) },
-                        onWatchLater = { viewModel.addToWatchLater(video) },
+                        onPlayNext = {
+                            viewModel.playNext(video)
+                            scope.launch { snackbarHostState.showSnackbar("Queued to play next") }
+                        },
+                        onAddToQueue = {
+                            viewModel.addToQueue(video)
+                            scope.launch { snackbarHostState.showSnackbar("Added to queue") }
+                        },
+                        onWatchLater = {
+                            viewModel.addToWatchLater(video)
+                            scope.launch { snackbarHostState.showSnackbar("Saved to Watch Later") }
+                        },
                         onAddToPlaylist = { playlistTargetVideo = video },
                         onDownload = { viewModel.loadDownloadOptions(video) },
                         onShare = {
@@ -142,11 +158,16 @@ fun SmartPlaylistScreen(
                                 this.type = "text/plain"
                                 putExtra(Intent.EXTRA_TEXT, video.url)
                             }
-                            context.startActivity(Intent.createChooser(send, video.displayTitle))
+                            runCatching {
+                                context.startActivity(Intent.createChooser(send, video.displayTitle))
+                            }
                         },
                         onCopyLink = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("YT Max", video.url))
+                            runCatching {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("YT Max", video.url))
+                                scope.launch { snackbarHostState.showSnackbar("Link copied") }
+                            }
                         }
                     )
                 }

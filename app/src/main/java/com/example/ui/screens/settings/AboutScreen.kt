@@ -78,6 +78,7 @@ fun AboutScreen(onBack: () -> Unit) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     InfoPair("App Version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
                     InfoPair("Package ID", BuildConfig.APPLICATION_ID)
+                    InfoPair("Build & Signing", "${BuildConfig.BUILD_TYPE} • ${BuildConfig.SIGNING_MODE}")
                     InfoPair("NewPipeExtractor", BuildConfig.NEWPIPE_EXTRACTOR_VERSION)
                     InfoPair("DASH Muxer", "Android MediaMuxer (zero-reencode)")
                     InfoPair("Community APIs", "SponsorBlock • Return YouTube Dislike • DeArrow")

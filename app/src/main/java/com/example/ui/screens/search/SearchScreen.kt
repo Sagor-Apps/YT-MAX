@@ -26,8 +26,12 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -81,11 +85,19 @@ fun SearchScreen(
     val durationFilter by viewModel.durationFilter.collectAsStateWithLifecycle()
     val resultsState by viewModel.resultsState.collectAsStateWithLifecycle()
     val isLoadingMore by viewModel.isLoadingMore.collectAsStateWithLifecycle()
+    val isPreparingDownload by viewModel.isPreparingDownload.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val downloadDetails by viewModel.downloadDetails.collectAsStateWithLifecycle()
 
     var playlistTarget by remember { mutableStateOf<VideoItem?>(null) }
     val listState = rememberLazyListState()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(Unit) {
+        viewModel.uiMessages.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
 
     val shouldLoadMore by remember {
         derivedStateOf {
@@ -98,14 +110,21 @@ fun SearchScreen(
         if (shouldLoadMore) viewModel.loadMore()
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-    ) {
-        if (!networkState.isOnline) {
-            OfflineBanner()
-        }
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(bottom = innerPadding.calculateBottomPadding())
+        ) {
+            if (!networkState.isOnline) {
+                OfflineBanner()
+            }
+            if (isPreparingDownload) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
 
         // Top Search Input Bar
         Row(
@@ -252,21 +271,37 @@ fun SearchScreen(
             }
             resultsState is UiResult.Success -> {
                 val items = (resultsState as UiResult.Success<List<SearchResultItem>>).data
+                if (items.isEmpty()) {
+                    EmptyStateView(
+                        icon = IconsaxBroken.Search,
+                        title = "No results found",
+                        subtitle = "Try another keyword or clear active filters."
+                    )
+                } else {
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(items) { res ->
+                    items(
+                        items = items,
+                        key = { res ->
+                            when (res) {
+                                is SearchResultItem.Video -> "v_${res.item.id}"
+                                is SearchResultItem.Channel -> "c_${res.item.url}"
+                                is SearchResultItem.Playlist -> "p_${res.item.url}"
+                            }
+                        }
+                    ) { res ->
                         when (res) {
                             is SearchResultItem.Video -> {
                                 VideoCard(
                                     video = res.item,
                                     onClick = { viewModel.playVideo(res.item, items) },
                                     onChannelClick = { if (res.item.channelUrl.isNotBlank()) onOpenChannel(res.item.channelUrl) },
-                                    onPlayNext = { viewModel.playbackController.playNext(res.item) },
-                                    onAddToQueue = { viewModel.playbackController.addToQueue(res.item) },
+                                    onPlayNext = { viewModel.playNext(res.item) },
+                                    onAddToQueue = { viewModel.addToQueue(res.item) },
                                     onAddToPlaylist = { playlistTarget = res.item },
                                     onDownload = { viewModel.prepareDownload(res.item) }
                                 )
@@ -342,8 +377,10 @@ fun SearchScreen(
                         item { VideoCardSkeleton() }
                     }
                 }
+                }
             }
         }
+    }
     }
 
     playlistTarget?.let { target ->

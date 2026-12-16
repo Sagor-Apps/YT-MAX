@@ -20,12 +20,16 @@ import com.example.player.PlaybackController
 import com.example.util.NetworkMonitor
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.schabi.newpipe.extractor.Page
@@ -43,6 +47,7 @@ class SearchViewModel @Inject constructor(
 
     val networkState = networkMonitor.networkState
     val searchHistory: StateFlow<List<String>> = streamRepository.observeSearchHistory()
+        .map { it.distinct() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val playlists: StateFlow<List<UserPlaylist>> = libraryRepository.observePlaylists()
@@ -69,6 +74,12 @@ class SearchViewModel @Inject constructor(
     private val _isLoadingMore = MutableStateFlow(false)
     val isLoadingMore: StateFlow<Boolean> = _isLoadingMore.asStateFlow()
 
+    private val _isPreparingDownload = MutableStateFlow(false)
+    val isPreparingDownload: StateFlow<Boolean> = _isPreparingDownload.asStateFlow()
+
+    private val _uiMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val uiMessages: SharedFlow<String> = _uiMessages.asSharedFlow()
+
     private val _downloadDetails = MutableStateFlow<StreamDetails?>(null)
     val downloadDetails: StateFlow<StreamDetails?> = _downloadDetails.asStateFlow()
 
@@ -84,10 +95,16 @@ class SearchViewModel @Inject constructor(
                     if (q.isBlank()) {
                         _suggestions.value = emptyList()
                     } else if (_resultsState.value == null || q != lastSubmittedQuery) {
-                        _suggestions.value = streamRepository.getSuggestions(q)
+                        _suggestions.value = streamRepository.getSuggestions(q).distinct()
                     }
                 }
         }
+    }
+
+    private fun resultKey(item: SearchResultItem): String = when (item) {
+        is SearchResultItem.Video -> "v_${item.item.id}"
+        is SearchResultItem.Channel -> "c_${item.item.url}"
+        is SearchResultItem.Playlist -> "p_${item.item.url}"
     }
 
     fun onQueryChanged(newQuery: String) {
@@ -111,7 +128,7 @@ class SearchViewModel @Inject constructor(
             when (val res = streamRepository.search(q, _filterType.value, _sortFilter.value, _durationFilter.value, null)) {
                 is UiResult.Success -> {
                     nextPage = res.data.nextPage
-                    _resultsState.value = UiResult.Success(res.data.items)
+                    _resultsState.value = UiResult.Success(res.data.items.distinctBy(::resultKey))
                 }
                 is UiResult.Error -> _resultsState.value = UiResult.Error(res.error)
                 UiResult.Loading -> Unit
@@ -128,9 +145,9 @@ class SearchViewModel @Inject constructor(
                 is UiResult.Success -> {
                     nextPage = res.data.nextPage
                     val current = (_resultsState.value as? UiResult.Success)?.data.orEmpty()
-                    _resultsState.value = UiResult.Success(current + res.data.items)
+                    _resultsState.value = UiResult.Success((current + res.data.items).distinctBy(::resultKey))
                 }
-                is UiResult.Error -> Unit
+                is UiResult.Error -> _uiMessages.tryEmit(res.error.message)
                 UiResult.Loading -> Unit
             }
             _isLoadingMore.value = false
@@ -167,10 +184,26 @@ class SearchViewModel @Inject constructor(
         playbackController.playVideo(video, queue = videoList, expandPlayer = true)
     }
 
+    fun playNext(video: VideoItem) {
+        playbackController.playNext(video)
+        _uiMessages.tryEmit("Queued to play next")
+    }
+
+    fun addToQueue(video: VideoItem) {
+        playbackController.addToQueue(video)
+        _uiMessages.tryEmit("Added to queue")
+    }
+
     fun prepareDownload(video: VideoItem) {
+        if (_isPreparingDownload.value) return
         viewModelScope.launch {
-            val res = streamRepository.getStreamDetails(video.url, rydEnabled = false, deArrowEnabled = false)
-            if (res is UiResult.Success) _downloadDetails.value = res.data
+            _isPreparingDownload.value = true
+            when (val res = streamRepository.getStreamDetails(video.url, rydEnabled = false, deArrowEnabled = false)) {
+                is UiResult.Success -> _downloadDetails.value = res.data
+                is UiResult.Error -> _uiMessages.tryEmit(res.error.message)
+                UiResult.Loading -> Unit
+            }
+            _isPreparingDownload.value = false
         }
     }
 
@@ -178,17 +211,26 @@ class SearchViewModel @Inject constructor(
 
     fun enqueueVideoDownload(d: StreamDetails, v: VideoStreamOption, a: AudioStreamOption?) {
         val item = VideoItem(d.videoId, d.url, d.title, d.channelName, d.channelUrl, thumbnailUrl = d.thumbnailUrl, durationSec = d.durationSec)
-        viewModelScope.launch { downloadManagerController.enqueueDownload(item, v, a, false) }
+        viewModelScope.launch {
+            downloadManagerController.enqueueDownload(item, v, a, false)
+            _uiMessages.tryEmit("Download started")
+        }
     }
 
     fun enqueueAudioDownload(d: StreamDetails, a: AudioStreamOption) {
         val item = VideoItem(d.videoId, d.url, d.title, d.channelName, d.channelUrl, thumbnailUrl = d.thumbnailUrl, durationSec = d.durationSec)
-        viewModelScope.launch { downloadManagerController.enqueueDownload(item, null, a, true) }
+        viewModelScope.launch {
+            downloadManagerController.enqueueDownload(item, null, a, true)
+            _uiMessages.tryEmit("Audio download started")
+        }
     }
 
     fun createPlaylist(name: String) { viewModelScope.launch { libraryRepository.createPlaylist(name) } }
     fun addVideoToPlaylists(v: VideoItem, ids: List<Long>, skip: Boolean) {
-        viewModelScope.launch { libraryRepository.addVideoToPlaylists(v, ids, skip) }
+        viewModelScope.launch {
+            libraryRepository.addVideoToPlaylists(v, ids, skip)
+            _uiMessages.tryEmit("Added to playlist")
+        }
     }
     suspend fun checkDuplicate(pid: Long, vid: String) = libraryRepository.hasDuplicateInPlaylist(pid, vid)
 }

@@ -95,7 +95,8 @@ class DownloadWorker @AssistedInject constructor(
                 partFile.copyTo(finalFile, overwrite = true)
                 partFile.delete()
 
-                val safUri = copyToSafIfConfigured(finalFile, "audio/$ext")
+                val safMime = if (ext == "webm") "audio/webm" else "audio/mp4"
+                val safUri = copyToSafIfConfigured(finalFile, safMime)
                 downloadDao.markCompleted(downloadId, localPath = finalFile.absolutePath, safUri = safUri)
                 return@withContext Result.success()
             }
@@ -192,7 +193,7 @@ class DownloadWorker @AssistedInject constructor(
             Result.success()
         } catch (e: Exception) {
             downloadDao.updateStatus(downloadId, DownloadStatus.FAILED, e.localizedMessage ?: "Download error")
-            Result.retry()
+            if (runAttemptCount < 2) Result.retry() else Result.failure()
         }
     }
 
@@ -205,9 +206,11 @@ class DownloadWorker @AssistedInject constructor(
         combinedTotalHint: Long
     ): Boolean {
         val existingBytes = if (targetFile.exists()) targetFile.length() else 0L
+        val streamingUserAgent = OkHttpExtractorDownloader.lastKnownStreamingUserAgent
+            ?: OkHttpExtractorDownloader.USER_AGENT
         val reqBuilder = Request.Builder()
             .url(url)
-            .header("User-Agent", OkHttpExtractorDownloader.USER_AGENT)
+            .header("User-Agent", streamingUserAgent)
         if (existingBytes > 0L) {
             reqBuilder.header("Range", "bytes=$existingBytes-")
         }

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -52,6 +54,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.domain.model.AppError
 import com.example.domain.model.AudioStreamOption
 import com.example.domain.model.CommentItem
 import com.example.domain.model.CommentSortMode
@@ -59,6 +62,8 @@ import com.example.domain.model.PlaybackQueueItem
 import com.example.domain.model.StreamDetails
 import com.example.domain.model.SubtitleOption
 import com.example.domain.model.VideoStreamOption
+import com.example.ui.components.EmptyStateView
+import com.example.ui.components.ErrorStateView
 import com.example.ui.icons.IconsaxBroken
 import com.example.util.YtMaxFormatters
 
@@ -76,6 +81,9 @@ fun QualityAndTrackSheet(
         (details.videoStreams + details.muxedStreams)
             .distinctBy { it.itag }
             .sortedByDescending { it.height }
+    }
+    val uniqueAudios = remember(details.audioStreams) {
+        details.audioStreams.distinctBy { "${it.itag}_${it.language}_${it.averageBitrate}" }
     }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         LazyColumn(
@@ -108,14 +116,16 @@ fun QualityAndTrackSheet(
                     }
                 }
             }
-            if (details.audioStreams.isNotEmpty()) {
+            if (uniqueAudios.isNotEmpty()) {
                 item {
                     HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                     Text(stringResource(R.string.player_audio_track), style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
                 }
-                items(details.audioStreams, key = { it.itag }) { a ->
-                    val isSelected = selectedAudio?.itag == a.itag
+                items(uniqueAudios, key = { "${it.itag}_${it.language}_${it.averageBitrate}" }) { a ->
+                    val isSelected = selectedAudio?.let {
+                        it.itag == a.itag && it.language == a.language && it.averageBitrate == a.averageBitrate
+                    } == true
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -502,10 +512,12 @@ private fun buildClickableDescription(
 fun CommentsSheet(
     comments: List<CommentItem>,
     isLoading: Boolean,
+    error: AppError?,
     sortMode: CommentSortMode,
     hasMore: Boolean,
     onChangeSort: (CommentSortMode) -> Unit,
     onLoadMore: () -> Unit,
+    onRetry: () -> Unit,
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -537,8 +549,38 @@ fun CommentsSheet(
 
             Spacer(Modifier.height(10.dp))
 
+            when {
+                isLoading && comments.isEmpty() -> {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(320.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+                error != null && comments.isEmpty() -> {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(320.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ErrorStateView(error = error, onRetry = onRetry)
+                    }
+                }
+                !isLoading && comments.isEmpty() -> {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(280.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        EmptyStateView(
+                            icon = IconsaxBroken.Comment,
+                            title = "No comments yet",
+                            subtitle = "Comments may be disabled or empty for this video."
+                        )
+                    }
+                }
+                else -> {
             LazyColumn(modifier = Modifier.fillMaxWidth().height(420.dp)) {
-                items(comments, key = { it.id }) { comment ->
+                items(comments.distinctBy { it.id }, key = { it.id }) { comment ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -616,6 +658,8 @@ fun CommentsSheet(
                             Text(if (isLoading) "Loading…" else "Load more comments")
                         }
                     }
+                }
+            }
                 }
             }
         }

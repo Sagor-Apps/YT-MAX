@@ -716,6 +716,11 @@ class PlaybackController @Inject constructor(
         } else {
             return
         }
+        if (nextIdx == state.queueIndex && state.streamDetails != null) {
+            seekTo(0L)
+            getOrCreatePlayer().play()
+            return
+        }
         playQueueItem(nextIdx, expand = state.isExpanded)
     }
 
@@ -772,20 +777,22 @@ class PlaybackController @Inject constructor(
         val details = state.streamDetails ?: return
         val pos = exoPlayer?.currentPosition ?: state.currentPositionMs
         scope.launch(Dispatchers.IO) {
-            libraryRepository.recordWatchProgress(
-                video = VideoItem(
-                    id = details.videoId,
-                    url = details.url,
-                    title = details.title,
-                    channelName = details.channelName,
-                    channelUrl = details.channelUrl,
-                    thumbnailUrl = details.thumbnailUrl,
-                    durationSec = details.durationSec
-                ),
-                positionMs = pos,
-                incrementPlayCount = false,
-                pauseHistory = settings.pauseWatchHistory
-            )
+            runCatching {
+                libraryRepository.recordWatchProgress(
+                    video = VideoItem(
+                        id = details.videoId,
+                        url = details.url,
+                        title = details.title,
+                        channelName = details.channelName,
+                        channelUrl = details.channelUrl,
+                        thumbnailUrl = details.thumbnailUrl,
+                        durationSec = details.durationSec
+                    ),
+                    positionMs = pos,
+                    incrementPlayCount = false,
+                    pauseHistory = settings.pauseWatchHistory
+                )
+            }
         }
     }
 

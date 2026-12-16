@@ -10,6 +10,7 @@ import com.example.data.download.DownloadManagerController
 import com.example.data.local.prefs.SettingsDataStore
 import com.example.data.repository.LibraryRepository
 import com.example.data.repository.StreamRepository
+import com.example.domain.model.AppError
 import com.example.domain.model.AppSettings
 import com.example.domain.model.AudioStreamOption
 import com.example.domain.model.CommentItem
@@ -26,10 +27,12 @@ import com.example.player.PlayerUiState
 import com.example.util.YtMaxFormatters
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -72,8 +75,14 @@ class PlayerViewModel @Inject constructor(
     private val _commentsLoading = MutableStateFlow(false)
     val commentsLoading: StateFlow<Boolean> = _commentsLoading.asStateFlow()
 
+    private val _commentsError = MutableStateFlow<AppError?>(null)
+    val commentsError: StateFlow<AppError?> = _commentsError.asStateFlow()
+
     private val _commentSortMode = MutableStateFlow(CommentSortMode.TOP)
     val commentSortMode: StateFlow<CommentSortMode> = _commentSortMode.asStateFlow()
+
+    private val _uiMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val uiMessages: SharedFlow<String> = _uiMessages.asSharedFlow()
 
     private var commentsNextPage: Page? = null
     private var loadedCommentsVideoId: String? = null
@@ -84,6 +93,7 @@ class PlayerViewModel @Inject constructor(
         loadedCommentsVideoId = details.videoId
         commentsNextPage = null
         _comments.value = emptyList()
+        _commentsError.value = null
         fetchCommentsPage(details.url, null)
     }
 
@@ -103,12 +113,20 @@ class PlayerViewModel @Inject constructor(
     private fun fetchCommentsPage(videoUrl: String, page: Page?) {
         viewModelScope.launch {
             _commentsLoading.value = true
+            _commentsError.value = null
             when (val res = streamRepository.getComments(videoUrl, _commentSortMode.value, page)) {
                 is UiResult.Success -> {
-                    _comments.value = if (page == null) res.data.items else _comments.value + res.data.items
+                    val merged = if (page == null) res.data.items else _comments.value + res.data.items
+                    _comments.value = merged.distinctBy { it.id }
                     commentsNextPage = res.data.nextPage
                 }
-                is UiResult.Error -> Unit
+                is UiResult.Error -> {
+                    if (page == null) {
+                        _commentsError.value = res.error
+                    } else {
+                        _uiMessages.tryEmit(res.error.message)
+                    }
+                }
                 UiResult.Loading -> Unit
             }
             _commentsLoading.value = false
@@ -242,12 +260,19 @@ class PlayerViewModel @Inject constructor(
             putExtra(Intent.EXTRA_TEXT, YtMaxFormatters.canonicalWatchUrl(d.videoId))
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(Intent.createChooser(intent, "Share video").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        runCatching {
+            context.startActivity(Intent.createChooser(intent, "Share video").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure {
+            _uiMessages.tryEmit("No app available to share")
+        }
     }
 
     fun copyCurrentLink() {
         val d = playerUiState.value.streamDetails ?: return
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("YouTube URL", YtMaxFormatters.canonicalWatchUrl(d.videoId)))
+        runCatching {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("YouTube URL", YtMaxFormatters.canonicalWatchUrl(d.videoId)))
+            _uiMessages.tryEmit("Link copied")
+        }
     }
 }

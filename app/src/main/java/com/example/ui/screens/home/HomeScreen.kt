@@ -3,6 +3,7 @@ package com.example.ui.screens.home
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,18 +20,24 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,6 +57,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.domain.model.TrendingCategory
 import com.example.domain.model.UiResult
 import com.example.domain.model.VideoItem
 import com.example.ui.components.AddToPlaylistSheet
@@ -72,6 +80,9 @@ fun HomeScreen(
 ) {
     val networkState by viewModel.networkState.collectAsStateWithLifecycle()
     val trendingState by viewModel.trendingState.collectAsStateWithLifecycle()
+    val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+    val isPreparingDownload by viewModel.isPreparingDownload.collectAsStateWithLifecycle()
     val continueWatching by viewModel.continueWatching.collectAsStateWithLifecycle()
     val subFeed by viewModel.subscriptionFeed.collectAsStateWithLifecycle()
     val offlineReady by viewModel.offlineReadyVideos.collectAsStateWithLifecycle()
@@ -79,9 +90,16 @@ fun HomeScreen(
     val downloadDetails by viewModel.downloadSheetDetails.collectAsStateWithLifecycle()
 
     var playlistTargetVideo by remember { mutableStateOf<VideoItem?>(null) }
-    var isRefreshing by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(Unit) {
+        viewModel.uiMessages.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -131,14 +149,13 @@ fun HomeScreen(
             if (!networkState.isOnline) {
                 OfflineBanner()
             }
+            if (isPreparingDownload) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
 
             PullToRefreshBox(
-                isRefreshing = isRefreshing && trendingState is UiResult.Loading,
-                onRefresh = {
-                    isRefreshing = true
-                    viewModel.refreshTrending()
-                    isRefreshing = false
-                },
+                isRefreshing = isRefreshing,
+                onRefresh = { viewModel.refreshTrending(isPullToRefresh = true) },
                 modifier = Modifier.fillMaxSize()
             ) {
                 LazyColumn(
@@ -202,7 +219,7 @@ fun HomeScreen(
                                     modifier = Modifier.padding(top = 8.dp)
                                 )
                             }
-                            items(offlineReady, key = { "offline_${it.id}" }) { video ->
+                            items(offlineReady.distinctBy { it.id }, key = { "offline_${it.id}" }) { video ->
                                 VideoCard(
                                     video = video,
                                     onClick = { viewModel.playVideo(video, offlineReady) },
@@ -220,7 +237,7 @@ fun HomeScreen(
                                     title = stringResource(R.string.offline_empty_title),
                                     subtitle = stringResource(R.string.offline_empty_subtitle),
                                     actionLabel = stringResource(R.string.action_retry),
-                                    onAction = viewModel::refreshTrending
+                                    onAction = { viewModel.refreshTrending(false) }
                                 )
                             }
                         }
@@ -240,7 +257,7 @@ fun HomeScreen(
                             LazyRow(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                items(continueWatching.take(10), key = { "cw_${it.id}" }) { v ->
+                                items(continueWatching.take(10).distinctBy { it.id }, key = { "cw_${it.id}" }) { v ->
                                     Column(
                                         modifier = Modifier
                                             .width(168.dp)
@@ -284,7 +301,7 @@ fun HomeScreen(
                                 modifier = Modifier.padding(top = 6.dp)
                             )
                         }
-                        items(subFeed.take(4), key = { "sub_${it.id}" }) { video ->
+                        items(subFeed.take(4).distinctBy { it.id }, key = { "sub_${it.id}" }) { video ->
                             VideoCard(
                                 video = video,
                                 compact = true,
@@ -301,13 +318,29 @@ fun HomeScreen(
                         }
                     }
 
-                    // Trending Now
+                    // Trending Now + Category Chips
                     item {
                         Text(
                             text = stringResource(R.string.home_trending_now),
                             style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.padding(top = 6.dp)
                         )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            TrendingCategory.entries.forEach { cat ->
+                                FilterChip(
+                                    selected = selectedCategory == cat,
+                                    onClick = { viewModel.selectCategory(cat) },
+                                    label = { Text(cat.label) },
+                                    modifier = Modifier.testTag("home_cat_${cat.name}")
+                                )
+                            }
+                        }
                     }
 
                     when (val state = trendingState) {
@@ -316,11 +349,11 @@ fun HomeScreen(
                         }
                         is UiResult.Error -> {
                             item {
-                                ErrorStateView(error = state.error, onRetry = viewModel::refreshTrending)
+                                ErrorStateView(error = state.error, onRetry = { viewModel.refreshTrending(false) })
                             }
                         }
                         is UiResult.Success -> {
-                            items(state.data, key = { it.id }) { video ->
+                            items(state.data.distinctBy { it.id }, key = { "tr_${it.id}" }) { video ->
                                 VideoCard(
                                     video = video,
                                     onClick = { viewModel.playVideo(video, state.data) },

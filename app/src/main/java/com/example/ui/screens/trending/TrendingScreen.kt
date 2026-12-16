@@ -15,12 +15,16 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.domain.model.TrendingCategory
 import com.example.domain.model.UiResult
 import com.example.domain.model.VideoItem
 import com.example.ui.components.AddToPlaylistSheet
@@ -66,13 +71,24 @@ fun TrendingScreen(
     val networkState by viewModel.networkState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val trendingState by viewModel.trendingState.collectAsStateWithLifecycle()
+    val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+    val isPreparingDownload by viewModel.isPreparingDownload.collectAsStateWithLifecycle()
     val offlineReady by viewModel.offlineReadyVideos.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val downloadDetails by viewModel.downloadSheetDetails.collectAsStateWithLifecycle()
 
     var playlistTargetVideo by remember { mutableStateOf<VideoItem?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(Unit) {
+        viewModel.uiMessages.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.nav_trending), style = MaterialTheme.typography.headlineSmall) },
@@ -92,13 +108,34 @@ fun TrendingScreen(
             if (!networkState.isOnline) {
                 OfflineBanner()
             }
+            if (isPreparingDownload) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
+            // Selectable Category chips (Music, Gaming, Movies, Podcasts, Live)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TrendingCategory.entries.forEach { cat ->
+                    FilterChip(
+                        selected = selectedCategory == cat,
+                        onClick = { viewModel.selectCategory(cat) },
+                        label = { Text(cat.label) },
+                        modifier = Modifier.testTag("trending_cat_${cat.name}")
+                    )
+                }
+            }
 
             // Selectable Country/Region chips
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 TRENDING_REGIONS.forEach { (code, name) ->
@@ -112,8 +149,8 @@ fun TrendingScreen(
             }
 
             PullToRefreshBox(
-                isRefreshing = trendingState is UiResult.Loading,
-                onRefresh = viewModel::refreshTrending,
+                isRefreshing = isRefreshing,
+                onRefresh = { viewModel.refreshTrending(isPullToRefresh = true) },
                 modifier = Modifier.fillMaxSize()
             ) {
                 LazyColumn(
@@ -129,17 +166,19 @@ fun TrendingScreen(
                                     title = stringResource(R.string.offline_empty_title),
                                     subtitle = stringResource(R.string.offline_empty_subtitle),
                                     actionLabel = stringResource(R.string.action_retry),
-                                    onAction = viewModel::refreshTrending
+                                    onAction = { viewModel.refreshTrending(false) }
                                 )
                             }
                         } else {
-                            items(offlineReady, key = { it.id }) { video ->
+                            items(offlineReady.distinctBy { it.id }, key = { "offline_${it.id}" }) { video ->
                                 VideoCard(
                                     video = video,
                                     onClick = { viewModel.playVideo(video, offlineReady) },
                                     onPlayNext = { viewModel.playNext(video) },
                                     onAddToQueue = { viewModel.addToQueue(video) },
-                                    onAddToPlaylist = { playlistTargetVideo = video }
+                                    onAddToPlaylist = { playlistTargetVideo = video },
+                                    onShare = { viewModel.shareVideo(video) },
+                                    onCopyLink = { viewModel.copyLink(video) }
                                 )
                             }
                         }
@@ -149,10 +188,10 @@ fun TrendingScreen(
                     when (val state = trendingState) {
                         UiResult.Loading -> items(6) { VideoCardSkeleton() }
                         is UiResult.Error -> item {
-                            ErrorStateView(error = state.error, onRetry = viewModel::refreshTrending)
+                            ErrorStateView(error = state.error, onRetry = { viewModel.refreshTrending(false) })
                         }
                         is UiResult.Success -> {
-                            items(state.data, key = { it.id }) { video ->
+                            items(state.data.distinctBy { it.id }, key = { "tr_${it.id}" }) { video ->
                                 VideoCard(
                                     video = video,
                                     onClick = { viewModel.playVideo(video, state.data) },

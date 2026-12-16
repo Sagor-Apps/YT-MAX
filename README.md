@@ -20,17 +20,29 @@ YT Max is a personal-use, ad-free native Android YouTube client built with **Kot
    ```bash
    ./gradlew assembleDebug
    ```
-3. Build release APK (configure `KEYSTORE_PATH`, `STORE_PASSWORD`, `KEY_PASSWORD` env vars):
-   ```bash
-   ./gradlew assembleRelease
-   ```
+3. Build signed release APK using either **`keystore.properties`** or environment variables:
+   - **Option A (`keystore.properties`)**:
+     1. Generate a keystore (if you do not already have one):
+        ```bash
+        keytool -genkeypair -v -keystore my-upload-key.jks -alias upload \
+          -keyalg RSA -keysize 2048 -validity 10000
+        ```
+     2. Copy `keystore.properties.example` to `keystore.properties` (git-ignored) and set `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`.
+   - **Option B (Environment Variables / CI)**:
+     Set `KEYSTORE_PATH`, `STORE_PASSWORD` (or `KEYSTORE_PASSWORD`), `KEY_ALIAS` (defaults to `upload`), and `KEY_PASSWORD`.
+   - Run:
+     ```bash
+     ./gradlew assembleRelease
+     ```
+   - If neither `keystore.properties` nor env vars are configured locally, release builds safely fall back to `debug.keystore` when present.
 
 ## GitHub Actions Automated Release Builds
 
-The workflow at `.github/workflows/release.yml` automatically builds a minified, `arm64-v8a` signed release APK on `v*` tags or manual dispatch. Configure these Repository Secrets in GitHub:
+The workflow at `.github/workflows/release.yml` automatically builds a minified, `arm64-v8a` signed release APK on `v*` tags or manual dispatch (and attaches it to GitHub Releases on `v*` tags). Configure these Repository Secrets in GitHub:
 - `KEYSTORE_BASE64`: Base64-encoded `.jks` keystore (`base64 -w0 my-upload-key.jks`)
-- `STORE_PASSWORD`: Keystore password
-- `KEY_PASSWORD`: Key password (alias: `upload`)
+- `STORE_PASSWORD` (or `KEYSTORE_PASSWORD`): Keystore password
+- `KEY_PASSWORD`: Key password
+- `KEY_ALIAS`: Optional key alias (defaults to `upload`)
 
 ## Updating NewPipeExtractor
 

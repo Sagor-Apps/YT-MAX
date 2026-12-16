@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -26,6 +28,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SecondaryScrollableTabRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -33,7 +37,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +53,7 @@ import com.example.R
 import com.example.domain.model.ChannelTabType
 import com.example.domain.model.SearchResultItem
 import com.example.domain.model.UiResult
+import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.VideoCard
 import com.example.ui.components.VideoCardSkeleton
@@ -69,8 +76,30 @@ fun ChannelScreen(
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val tabItemsState by viewModel.tabItemsState.collectAsStateWithLifecycle()
     val isSubscribed by viewModel.isSubscribed.collectAsStateWithLifecycle()
+    val isLoadingMore by viewModel.isLoadingMore.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(Unit) {
+        viewModel.uiMessages.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    val shouldLoadMore by remember {
+        derivedStateOf {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            val total = listState.layoutInfo.totalItemsCount
+            total > 1 && lastVisible >= total - 3 && viewModel.hasMore() && !isLoadingMore
+        }
+    }
+    LaunchedEffect(shouldLoadMore) {
+        if (shouldLoadMore) viewModel.loadMore()
+    }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -107,6 +136,7 @@ fun ChannelScreen(
                 val selectedIdx = tabs.indexOfFirst { it.tabType == selectedTab }.coerceAtLeast(0)
 
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize().padding(padding),
                     contentPadding = PaddingValues(bottom = 24.dp)
                 ) {
@@ -198,59 +228,87 @@ fun ChannelScreen(
                                 ErrorStateView(error = itemsRes.error, onRetry = { viewModel.selectTab(selectedTab) })
                             }
                             is UiResult.Success -> {
-                                items(itemsRes.data) { item ->
-                                    when (item) {
-                                        is SearchResultItem.Video -> {
-                                            VideoCard(
-                                                video = item.item,
-                                                compact = true,
-                                                onClick = { viewModel.playVideo(item.item, itemsRes.data) },
-                                                onPlayNext = { viewModel.playbackController.playNext(item.item) },
-                                                onAddToQueue = { viewModel.playbackController.addToQueue(item.item) }
-                                            )
+                                if (itemsRes.data.isEmpty()) {
+                                    item {
+                                        EmptyStateView(
+                                            icon = IconsaxBroken.Library,
+                                            title = "Nothing here yet",
+                                            subtitle = "This channel has no items in this tab."
+                                        )
+                                    }
+                                } else {
+                                    items(
+                                        items = itemsRes.data,
+                                        key = { item ->
+                                            when (item) {
+                                                is SearchResultItem.Video -> "v_${item.item.id}"
+                                                is SearchResultItem.Channel -> "c_${item.item.url}"
+                                                is SearchResultItem.Playlist -> "p_${item.item.url}"
+                                            }
                                         }
-                                        is SearchResultItem.Playlist -> {
-                                            Surface(
-                                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                                shape = RoundedCornerShape(14.dp),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .clickable { onOpenRemotePlaylist(item.item.url) }
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(12.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) { item ->
+                                        when (item) {
+                                            is SearchResultItem.Video -> {
+                                                VideoCard(
+                                                    video = item.item,
+                                                    compact = true,
+                                                    onClick = { viewModel.playVideo(item.item, itemsRes.data) },
+                                                    onPlayNext = { viewModel.playNext(item.item) },
+                                                    onAddToQueue = { viewModel.addToQueue(item.item) }
+                                                )
+                                            }
+                                            is SearchResultItem.Playlist -> {
+                                                Surface(
+                                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .clickable { onOpenRemotePlaylist(item.item.url) }
                                                 ) {
-                                                    AsyncImage(
-                                                        model = item.item.thumbnailUrl,
-                                                        contentDescription = item.item.name,
-                                                        contentScale = ContentScale.Crop,
-                                                        modifier = Modifier.width(104.dp).height(58.dp).clip(RoundedCornerShape(8.dp))
-                                                    )
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(item.item.name, style = MaterialTheme.typography.titleMedium)
-                                                        Text(
-                                                            "${item.item.videoCount} videos",
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    Row(
+                                                        modifier = Modifier.padding(12.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                    ) {
+                                                        AsyncImage(
+                                                            model = item.item.thumbnailUrl,
+                                                            contentDescription = item.item.name,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.width(104.dp).height(58.dp).clip(RoundedCornerShape(8.dp))
                                                         )
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(item.item.name, style = MaterialTheme.typography.titleMedium)
+                                                            Text(
+                                                                "${item.item.videoCount} videos",
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
+                                            is SearchResultItem.Channel -> Unit
                                         }
-                                        is SearchResultItem.Channel -> Unit
                                     }
-                                }
-                                if (viewModel.hasMore()) {
-                                    item {
-                                        TextButton(
-                                            onClick = viewModel::loadMore,
-                                            modifier = Modifier.fillMaxWidth().padding(16.dp)
-                                        ) {
-                                            Text("Load more")
+                                    if (isLoadingMore) {
+                                        item {
+                                            Box(
+                                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
+                                            }
+                                        }
+                                    } else if (viewModel.hasMore()) {
+                                        item {
+                                            TextButton(
+                                                onClick = viewModel::loadMore,
+                                                modifier = Modifier.fillMaxWidth().padding(16.dp)
+                                            ) {
+                                                Text("Load more")
+                                            }
                                         }
                                     }
                                 }

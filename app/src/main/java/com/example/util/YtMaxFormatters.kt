@@ -50,18 +50,16 @@ object YtMaxFormatters {
         }
         return runCatching {
             val uri = Uri.parse(trimmed)
-            when {
-                uri.host?.contains("youtu.be") == true -> uri.lastPathSegment ?: trimmed
-                uri.pathSegments.contains("shorts") -> {
-                    val idx = uri.pathSegments.indexOf("shorts")
-                    uri.pathSegments.getOrNull(idx + 1) ?: trimmed
-                }
-                uri.pathSegments.contains("embed") -> {
-                    val idx = uri.pathSegments.indexOf("embed")
-                    uri.pathSegments.getOrNull(idx + 1) ?: trimmed
-                }
-                else -> uri.getQueryParameter("v") ?: trimmed
+            val segments = uri.pathSegments
+            val candidate = when {
+                uri.host?.contains("youtu.be", ignoreCase = true) == true -> uri.lastPathSegment
+                segments.contains("shorts") -> segments.getOrNull(segments.indexOf("shorts") + 1)
+                segments.contains("embed") -> segments.getOrNull(segments.indexOf("embed") + 1)
+                segments.contains("live") -> segments.getOrNull(segments.indexOf("live") + 1)
+                segments.contains("v") -> segments.getOrNull(segments.indexOf("v") + 1)
+                else -> uri.getQueryParameter("v")
             }
+            candidate?.takeIf { it.isNotBlank() } ?: trimmed
         }.getOrDefault(trimmed)
     }
 

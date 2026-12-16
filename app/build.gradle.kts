@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -14,6 +15,38 @@ android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
+  val keystorePropertiesFile = rootProject.file("keystore.properties")
+  val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) {
+      keystorePropertiesFile.inputStream().use { load(it) }
+    }
+  }
+
+  fun signingOption(propKey: String, vararg envKeys: String): String? {
+    keystoreProperties.getProperty(propKey)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    providers.gradleProperty(propKey).orNull?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    for (envKey in envKeys) {
+      System.getenv(envKey)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    }
+    return null
+  }
+
+  val releaseKeystorePath = signingOption("storeFile", "KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+  val releaseKeystoreFile = rootProject.file(releaseKeystorePath).let { candidate ->
+    if (candidate.exists()) candidate else file(releaseKeystorePath)
+  }
+  val releaseStorePassword = signingOption("storePassword", "STORE_PASSWORD", "KEYSTORE_PASSWORD")
+  val releaseKeyAlias = signingOption("keyAlias", "KEY_ALIAS") ?: "upload"
+  val releaseKeyPassword = signingOption("keyPassword", "KEY_PASSWORD")
+  val hasCustomReleaseSigning =
+    releaseKeystoreFile.exists() && !releaseStorePassword.isNullOrBlank() && !releaseKeyPassword.isNullOrBlank()
+  val releaseFallbackDebugKeystore = file("${rootDir}/debug.keystore")
+  val signingModeLabel = when {
+    hasCustomReleaseSigning -> "Custom Release Keystore ($releaseKeyAlias)"
+    releaseFallbackDebugKeystore.exists() -> "Debug Fallback Keystore"
+    else -> "Debug / Unconfigured Release"
+  }
+
   defaultConfig {
     applicationId = "com.aistudio.ytmax.vkpqzm"
     minSdk = 26
@@ -23,17 +56,29 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     buildConfigField("String", "NEWPIPE_EXTRACTOR_VERSION", "\"${libs.versions.newpipeExtractor.get()}\"")
+    buildConfigField("String", "SIGNING_MODE", "\"$signingModeLabel\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
   // and updating Android apps in AI Studio.
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
-      storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = System.getenv("KEY_ALIAS") ?: "release"
-      keyPassword = System.getenv("KEY_PASSWORD")
+      if (hasCustomReleaseSigning) {
+        storeFile = releaseKeystoreFile
+        storePassword = releaseStorePassword
+        keyAlias = releaseKeyAlias
+        keyPassword = releaseKeyPassword
+      } else if (releaseFallbackDebugKeystore.exists()) {
+        storeFile = releaseFallbackDebugKeystore
+        storePassword = "android"
+        keyAlias = "androiddebugkey"
+        keyPassword = "android"
+      } else {
+        storeFile = file(releaseKeystorePath)
+        storePassword = releaseStorePassword
+        keyAlias = releaseKeyAlias
+        keyPassword = releaseKeyPassword
+      }
     }
     create("debugConfig") {
       storeFile = file("${rootDir}/debug.keystore")

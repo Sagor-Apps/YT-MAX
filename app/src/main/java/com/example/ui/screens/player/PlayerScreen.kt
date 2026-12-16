@@ -41,6 +41,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -178,6 +179,7 @@ fun PlayerScreen(
     val isSubscribed by viewModel.isSubscribed.collectAsStateWithLifecycle()
     val comments by viewModel.comments.collectAsStateWithLifecycle()
     val commentsLoading by viewModel.commentsLoading.collectAsStateWithLifecycle()
+    val commentsError by viewModel.commentsError.collectAsStateWithLifecycle()
     val commentSort by viewModel.commentSortMode.collectAsStateWithLifecycle()
 
     var isFullscreen by remember { mutableStateOf(false) }
@@ -213,12 +215,31 @@ fun PlayerScreen(
         }
     }
 
+    LaunchedEffect(Unit) {
+        viewModel.uiMessages.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
     fun setFullscreen(enter: Boolean) {
         isFullscreen = enter
         activity?.requestedOrientation = if (enter) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
             ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    LaunchedEffect(uiState.isInPipMode) {
+        if (uiState.isInPipMode && isFullscreen) {
+            isFullscreen = false
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
@@ -503,7 +524,7 @@ fun PlayerScreen(
                         }
                     }
 
-                    items(details.relatedVideos, key = { it.id }) { related ->
+                    items(details.relatedVideos.distinctBy { it.id }, key = { "rel_${it.id}" }) { related ->
                         VideoCard(
                             video = related,
                             compact = true,
@@ -571,10 +592,12 @@ fun PlayerScreen(
         CommentsSheet(
             comments = comments,
             isLoading = commentsLoading,
+            error = commentsError,
             sortMode = commentSort,
             hasMore = viewModel.hasMoreComments(),
             onChangeSort = viewModel::setCommentSortMode,
             onLoadMore = viewModel::loadMoreComments,
+            onRetry = { viewModel.loadComments(forceRefresh = true) },
             onDismiss = { showCommentsSheet = false }
         )
     }

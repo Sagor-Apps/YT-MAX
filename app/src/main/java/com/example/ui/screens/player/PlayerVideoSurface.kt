@@ -93,6 +93,19 @@ fun PlayerVideoSurface(
     val context = LocalContext.current
     val activity = context as? Activity
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    val initialBrightness = remember {
+        activity?.window?.attributes?.screenBrightness ?: -1f
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            activity?.window?.let { win ->
+                val lp = win.attributes
+                lp.screenBrightness = initialBrightness
+                win.attributes = lp
+            }
+        }
+    }
 
     var controlsVisible by remember { mutableStateOf(true) }
     var isZoomed by remember { mutableStateOf(false) }

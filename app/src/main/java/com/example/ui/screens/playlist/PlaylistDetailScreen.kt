@@ -209,7 +209,9 @@ fun LocalPlaylistDetailScreen(
                                                 type = "text/plain"
                                                 putExtra(Intent.EXTRA_TEXT, text)
                                             }
-                                            context.startActivity(Intent.createChooser(send, "Export M3U"))
+                                            runCatching {
+                                                context.startActivity(Intent.createChooser(send, "Export M3U"))
+                                            }
                                         }
                                     }
                                 )
@@ -224,7 +226,9 @@ fun LocalPlaylistDetailScreen(
                                                 type = "text/plain"
                                                 putExtra(Intent.EXTRA_TEXT, text)
                                             }
-                                            context.startActivity(Intent.createChooser(send, "Export CSV"))
+                                            runCatching {
+                                                context.startActivity(Intent.createChooser(send, "Export CSV"))
+                                            }
                                         }
                                     }
                                 )
@@ -604,25 +608,34 @@ fun LocalPlaylistDetailScreen(
     }
 
     showMoveCopyDialog?.let { isMove ->
+        val targets = allPlaylists.filter { it.id != playlistId }
         AlertDialog(
             onDismissRequest = { showMoveCopyDialog = null },
             title = { Text(if (isMove) "Move to playlist" else "Copy to playlist") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    allPlaylists.filter { it.id != playlistId }.forEach { target ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    viewModel.bulkMoveOrCopy(target.id, move = isMove)
-                                    showMoveCopyDialog = null
-                                }
-                                .padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(IconsaxBroken.Library, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Text(target.name, style = MaterialTheme.typography.titleSmall)
+                if (targets.isEmpty()) {
+                    Text(
+                        "Create another playlist first to move or copy videos.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        targets.forEach { target ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        viewModel.bulkMoveOrCopy(target.id, move = isMove)
+                                        showMoveCopyDialog = null
+                                    }
+                                    .padding(vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(IconsaxBroken.Library, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Text(target.name, style = MaterialTheme.typography.titleSmall)
+                            }
                         }
                     }
                 }
@@ -716,7 +729,7 @@ fun RemotePlaylistScreen(
                             Text("Save & Sync in Library")
                         }
                     }
-                    items(data.items, key = { it.id }) { video ->
+                    items(data.items.distinctBy { it.id }, key = { it.id }) { video ->
                         VideoCard(
                             video = video,
                             compact = true,

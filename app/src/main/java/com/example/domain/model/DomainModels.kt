@@ -18,6 +18,15 @@ enum class CacheStatus {
     FULL
 }
 
+enum class TrendingCategory(val kioskId: String, val label: String) {
+    FEATURED("trending_featured", "Featured"),
+    MUSIC("trending_music", "Music"),
+    GAMING("trending_gaming", "Gaming"),
+    MOVIES("trending_movies_and_shows", "Movies"),
+    PODCASTS("trending_podcasts_episodes", "Podcasts"),
+    LIVE("live", "Live")
+}
+
 data class VideoItem(
     val id: String,
     val url: String,

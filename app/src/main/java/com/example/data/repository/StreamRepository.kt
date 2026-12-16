@@ -8,6 +8,7 @@ import com.example.data.extractor.ExtractorProvider
 import com.example.data.local.dao.SearchHistoryDao
 import com.example.data.local.entity.SearchHistoryEntity
 import com.example.data.remote.RydAndDeArrowApi
+import com.example.domain.model.AppError
 import com.example.domain.model.ChannelDetails
 import com.example.domain.model.ChannelTabModel
 import com.example.domain.model.ChannelTabType
@@ -19,27 +20,33 @@ import com.example.domain.model.SearchFilterType
 import com.example.domain.model.SearchResultItem
 import com.example.domain.model.SearchSortFilter
 import com.example.domain.model.StreamDetails
+import com.example.domain.model.TrendingCategory
 import com.example.domain.model.UiResult
 import com.example.domain.model.VideoItem
 import com.example.util.NetworkMonitor
 import com.example.util.YtMaxFormatters
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.Page
+import org.schabi.newpipe.extractor.StreamingService
 import org.schabi.newpipe.extractor.channel.ChannelInfo
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
 import org.schabi.newpipe.extractor.comments.CommentsInfo
 import org.schabi.newpipe.extractor.comments.CommentsInfoItem
 import org.schabi.newpipe.extractor.kiosk.KioskInfo
+import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler
 import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -57,27 +64,125 @@ class StreamRepository @Inject constructor(
     private val networkMonitor: NetworkMonitor
 ) {
 
+    private val channelTabHandlerCache = ConcurrentHashMap<String, ListLinkHandler>()
+
     fun updateRegion(languageCode: String, countryCode: String) {
         extractorProvider.updateRegion(languageCode, countryCode)
     }
 
-    suspend fun getTrending(kioskId: String = "Trending"): UiResult<List<VideoItem>> =
+    suspend fun getTrending(category: TrendingCategory = TrendingCategory.FEATURED): UiResult<List<VideoItem>> =
         withContext(Dispatchers.IO) {
             if (!networkMonitor.isOnlineNow()) {
-                return@withContext UiResult.Error(com.example.domain.model.AppError.Network())
+                return@withContext UiResult.Error(AppError.Network())
             }
+            val service = extractorProvider.youtubeService
+            if (category == TrendingCategory.FEATURED) {
+                val kioskIds = listOf(
+                    "trending_music",
+                    "trending_gaming",
+                    "live",
+                    "trending_podcasts_episodes"
+                )
+                var firstError: Throwable? = null
+                val lists = coroutineScope {
+                    kioskIds.map { id ->
+                        async {
+                            try {
+                                fetchKioskVideos(service, id)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (t: Throwable) {
+                                if (firstError == null) firstError = t
+                                emptyList()
+                            }
+                        }
+                    }.awaitAll()
+                }
+                val combined = interleaveVideos(lists).distinctBy { it.id }
+                if (combined.isNotEmpty()) {
+                    return@withContext UiResult.Success(combined)
+                }
+                // Resilient search fallback if regional kiosks returned empty
+                val fallback = try {
+                    fetchTrendingFallbackSearch(service, category)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    return@withContext UiResult.Error(ExtractorErrorMapper.map(firstError ?: t))
+                }
+                return@withContext if (fallback.isNotEmpty()) {
+                    UiResult.Success(fallback)
+                } else {
+                    UiResult.Error(ExtractorErrorMapper.map(firstError ?: IllegalStateException("No videos found")))
+                }
+            }
+
             try {
-                val service = extractorProvider.youtubeService
-                val kioskList = service.kioskList
-                val handler = kioskList.getListLinkHandlerFactoryByType(kioskId)?.fromId(kioskId)
-                    ?: kioskList.defaultKioskExtractor.linkHandler
-                val info = KioskInfo.getInfo(service, handler.url)
-                val items = info.relatedItems.filterIsInstance<StreamInfoItem>().map { it.toDomain() }
-                UiResult.Success(items)
+                val items = fetchKioskVideos(service, category.kioskId).distinctBy { it.id }
+                if (items.isNotEmpty()) {
+                    UiResult.Success(items)
+                } else {
+                    val fallback = fetchTrendingFallbackSearch(service, category)
+                    UiResult.Success(fallback)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (t: Throwable) {
-                UiResult.Error(ExtractorErrorMapper.map(t))
+                try {
+                    val fallback = fetchTrendingFallbackSearch(service, category)
+                    if (fallback.isNotEmpty()) {
+                        UiResult.Success(fallback)
+                    } else {
+                        UiResult.Error(ExtractorErrorMapper.map(t))
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    UiResult.Error(ExtractorErrorMapper.map(t))
+                }
             }
         }
+
+    private fun fetchKioskVideos(service: StreamingService, kioskId: String): List<VideoItem> {
+        val kioskList = service.kioskList
+        val handler = kioskList.getListLinkHandlerFactoryByType(kioskId)?.fromId(kioskId)
+            ?: kioskList.defaultKioskExtractor.linkHandler
+        val info = KioskInfo.getInfo(service, handler.url)
+        return info.relatedItems.filterIsInstance<StreamInfoItem>().map { it.toDomain() }
+    }
+
+    private fun fetchTrendingFallbackSearch(
+        service: StreamingService,
+        category: TrendingCategory
+    ): List<VideoItem> {
+        val query = when (category) {
+            TrendingCategory.FEATURED -> "new music gaming highlights"
+            TrendingCategory.MUSIC -> "official music video"
+            TrendingCategory.GAMING -> "gaming"
+            TrendingCategory.MOVIES -> "official movie trailer"
+            TrendingCategory.PODCASTS -> "podcast full episode"
+            TrendingCategory.LIVE -> "live stream"
+        }
+        val qHandler = service.searchQHFactory.fromQuery(query, listOf("videos"), "view_count")
+        val info = SearchInfo.getInfo(service, qHandler)
+        return info.relatedItems
+            .filterIsInstance<StreamInfoItem>()
+            .map { it.toDomain() }
+            .distinctBy { it.id }
+    }
+
+    private fun interleaveVideos(lists: List<List<VideoItem>>): List<VideoItem> {
+        val nonEmpty = lists.filter { it.isNotEmpty() }
+        if (nonEmpty.isEmpty()) return emptyList()
+        val maxLen = nonEmpty.maxOf { it.size }
+        val result = ArrayList<VideoItem>(nonEmpty.sumOf { it.size })
+        for (i in 0 until maxLen) {
+            for (list in nonEmpty) {
+                if (i < list.size) result.add(list[i])
+            }
+        }
+        return result
+    }
 
     suspend fun getSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {
         if (query.isBlank() || !networkMonitor.isOnlineNow()) return@withContext emptyList()
@@ -228,7 +333,7 @@ class StreamRepository @Inject constructor(
 
     suspend fun getChannelDetails(channelUrl: String): UiResult<ChannelDetails> = withContext(Dispatchers.IO) {
         if (!networkMonitor.isOnlineNow()) {
-            return@withContext UiResult.Error(com.example.domain.model.AppError.Network())
+            return@withContext UiResult.Error(AppError.Network())
         }
         try {
             val info = ChannelInfo.getInfo(extractorProvider.youtubeService, channelUrl)
@@ -241,6 +346,10 @@ class StreamRepository @Inject constructor(
                     filter.equals(ChannelTabs.LIVESTREAMS, true) -> ChannelTabType.LIVESTREAMS
                     else -> null
                 } ?: return@mapNotNull null
+                channelTabHandlerCache["$channelUrl|${tabType.name}"] = tabHandler
+                if (info.url.isNotBlank()) {
+                    channelTabHandlerCache["${info.url}|${tabType.name}"] = tabHandler
+                }
                 ChannelTabModel(
                     id = filter,
                     title = tabType.name.lowercase().replaceFirstChar { it.uppercase() },
@@ -272,22 +381,44 @@ class StreamRepository @Inject constructor(
         page: Page? = null
     ): UiResult<PagedResults<SearchResultItem>> = withContext(Dispatchers.IO) {
         if (!networkMonitor.isOnlineNow()) {
-            return@withContext UiResult.Error(com.example.domain.model.AppError.Network())
+            return@withContext UiResult.Error(AppError.Network())
+        }
+        if (tabType == ChannelTabType.ABOUT) {
+            return@withContext UiResult.Success(PagedResults(emptyList(), null))
         }
         try {
             val service = extractorProvider.youtubeService
-            val channelInfo = ChannelInfo.getInfo(service, channelUrl)
-            val targetFilter = when (tabType) {
-                ChannelTabType.VIDEOS -> ChannelTabs.VIDEOS
-                ChannelTabType.SHORTS -> ChannelTabs.SHORTS
-                ChannelTabType.PLAYLISTS -> ChannelTabs.PLAYLISTS
-                ChannelTabType.LIVESTREAMS -> ChannelTabs.LIVESTREAMS
-                ChannelTabType.ABOUT -> return@withContext UiResult.Success(PagedResults(emptyList(), null))
+            val cacheKey = "$channelUrl|${tabType.name}"
+            var tabHandler = channelTabHandlerCache[cacheKey]
+
+            if (tabHandler == null) {
+                val channelInfo = ChannelInfo.getInfo(service, channelUrl)
+                val targetFilter = when (tabType) {
+                    ChannelTabType.VIDEOS -> ChannelTabs.VIDEOS
+                    ChannelTabType.SHORTS -> ChannelTabs.SHORTS
+                    ChannelTabType.PLAYLISTS -> ChannelTabs.PLAYLISTS
+                    ChannelTabType.LIVESTREAMS -> ChannelTabs.LIVESTREAMS
+                    ChannelTabType.ABOUT -> ""
+                }
+                channelInfo.tabs.forEach { handler ->
+                    val f = handler.contentFilters.firstOrNull().orEmpty()
+                    val t = when {
+                        f.equals(ChannelTabs.VIDEOS, true) -> ChannelTabType.VIDEOS
+                        f.equals(ChannelTabs.SHORTS, true) -> ChannelTabType.SHORTS
+                        f.equals(ChannelTabs.PLAYLISTS, true) -> ChannelTabType.PLAYLISTS
+                        f.equals(ChannelTabs.LIVESTREAMS, true) -> ChannelTabType.LIVESTREAMS
+                        else -> null
+                    }
+                    if (t != null) {
+                        channelTabHandlerCache["$channelUrl|${t.name}"] = handler
+                    }
+                }
+                tabHandler = channelInfo.tabs.firstOrNull { handler ->
+                    handler.contentFilters.any { it.equals(targetFilter, ignoreCase = true) }
+                } ?: channelInfo.tabs.firstOrNull()
+                    ?: return@withContext UiResult.Success(PagedResults(emptyList(), null))
+                channelTabHandlerCache[cacheKey] = tabHandler
             }
-            val tabHandler = channelInfo.tabs.firstOrNull { handler ->
-                handler.contentFilters.any { it.equals(targetFilter, ignoreCase = true) }
-            } ?: channelInfo.tabs.firstOrNull()
-                ?: return@withContext UiResult.Success(PagedResults(emptyList(), null))
 
             if (page == null) {
                 val tabInfo = ChannelTabInfo.getInfo(service, tabHandler)
@@ -303,7 +434,7 @@ class StreamRepository @Inject constructor(
 
     suspend fun getRemotePlaylist(playlistUrl: String): UiResult<RemotePlaylistDetails> = withContext(Dispatchers.IO) {
         if (!networkMonitor.isOnlineNow()) {
-            return@withContext UiResult.Error(com.example.domain.model.AppError.Network())
+            return@withContext UiResult.Error(AppError.Network())
         }
         try {
             val service = extractorProvider.youtubeService
@@ -328,7 +459,7 @@ class StreamRepository @Inject constructor(
                     thumbnailUrl = info.thumbnails.bestImageUrl(),
                     description = info.description?.content.orEmpty(),
                     videoCount = info.streamCount,
-                    items = allItems
+                    items = allItems.distinctBy { it.id }
                 )
             )
         } catch (t: Throwable) {
@@ -342,23 +473,23 @@ class StreamRepository @Inject constructor(
         page: Page? = null
     ): UiResult<PagedResults<CommentItem>> = withContext(Dispatchers.IO) {
         if (!networkMonitor.isOnlineNow()) {
-            return@withContext UiResult.Error(com.example.domain.model.AppError.Network())
+            return@withContext UiResult.Error(AppError.Network())
         }
         try {
             val service = extractorProvider.youtubeService
             val canonicalUrl = YtMaxFormatters.canonicalWatchUrl(videoUrl)
-            val commentsInfo = CommentsInfo.getInfo(service, canonicalUrl)
             val items: List<CommentsInfoItem>
             val nextPage: Page?
             if (page == null) {
+                val commentsInfo = CommentsInfo.getInfo(service, canonicalUrl)
                 items = commentsInfo.relatedItems
                 nextPage = commentsInfo.nextPage
             } else {
-                val more = CommentsInfo.getMoreItems(service, commentsInfo, page)
+                val more = CommentsInfo.getMoreItems(service, canonicalUrl, page)
                 items = more.items
                 nextPage = more.nextPage
             }
-            val mapped = items.map { it.toDomain() }
+            val mapped = items.map { it.toDomain() }.distinctBy { it.id }
             val sorted = when (sortMode) {
                 CommentSortMode.TOP -> mapped
                 CommentSortMode.NEWEST -> mapped.reversed()

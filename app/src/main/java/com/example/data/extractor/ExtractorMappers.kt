@@ -141,7 +141,10 @@ object ExtractorMappers {
                 thumbnailUrl = seg.previewUrl.orEmpty()
             )
         }
-        val related = relatedItems.filterIsInstance<StreamInfoItem>().map { it.toDomain() }
+        val related = relatedItems
+            .filterIsInstance<StreamInfoItem>()
+            .map { it.toDomain() }
+            .distinctBy { it.id }
         return StreamDetails(
             videoId = videoId,
             url = url,

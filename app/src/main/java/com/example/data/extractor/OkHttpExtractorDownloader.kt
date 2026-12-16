@@ -18,10 +18,14 @@ class OkHttpExtractorDownloader(
     private val okHttpClient: OkHttpClient
 ) : Downloader() {
 
-    private val cookieStore = ConcurrentHashMap<String, String>().apply {
+    private val youtubeCookies = ConcurrentHashMap<String, String>().apply {
         // Bypass EU consent wall for reliable extraction without user sign-in
-        put("youtube.com", "CONSENT=YES+cb; SOCS=CAI")
+        put("CONSENT", "YES+cb")
+        put("SOCS", "CAI")
     }
+
+    private fun buildCookieHeader(): String =
+        youtubeCookies.entries.joinToString("; ") { (name, value) -> "$name=$value" }
 
     @Throws(IOException::class, ReCaptchaException::class)
     override fun execute(request: Request): Response {
@@ -47,8 +51,13 @@ class OkHttpExtractorDownloader(
             .method(httpMethod, body)
 
         // Apply stored cookies for YouTube domains if not explicitly set
-        if (!headers.containsKey("Cookie") && url.contains("youtube.com", ignoreCase = true)) {
-            cookieStore["youtube.com"]?.let { builder.header("Cookie", it) }
+        val isYouTube = url.contains("youtube.com", ignoreCase = true) ||
+            url.contains("youtube-nocookie.com", ignoreCase = true)
+        if (!headers.keys.any { it.equals("Cookie", ignoreCase = true) } && isYouTube) {
+            val cookieHeader = buildCookieHeader()
+            if (cookieHeader.isNotBlank()) {
+                builder.header("Cookie", cookieHeader)
+            }
         }
 
         // Apply every header the extractor itself set for this specific request
@@ -77,18 +86,30 @@ class OkHttpExtractorDownloader(
 
         var lastIoException: IOException? = null
         val maxAttempts = 2
+        val okRequest = builder.build()
         for (attempt in 1..maxAttempts) {
             try {
-                okHttpClient.newCall(builder.build()).execute().use { okResponse ->
+                okHttpClient.newCall(okRequest).execute().use { okResponse ->
                     if (okResponse.code == 429) {
                         throw ReCaptchaException("reCaptcha Challenge requested", url)
                     }
-                    // Capture updated cookies if sent
+                    // Merge updated cookies incrementally without wiping out CONSENT/SOCS
                     val setCookies = okResponse.headers("Set-Cookie")
-                    if (setCookies.isNotEmpty() && url.contains("youtube.com", ignoreCase = true)) {
-                        val merged = setCookies.joinToString("; ") { it.substringBefore(";") }
-                        if (merged.isNotBlank()) {
-                            cookieStore["youtube.com"] = merged
+                    if (setCookies.isNotEmpty() && isYouTube) {
+                        setCookies.forEach { rawCookie ->
+                            val nameValue = rawCookie.substringBefore(";").trim()
+                            val eqIdx = nameValue.indexOf('=')
+                            if (eqIdx > 0) {
+                                val name = nameValue.substring(0, eqIdx).trim()
+                                val value = nameValue.substring(eqIdx + 1).trim()
+                                if (name.isNotBlank()) {
+                                    if (value.isEmpty() || value.equals("deleted", ignoreCase = true)) {
+                                        youtubeCookies.remove(name)
+                                    } else {
+                                        youtubeCookies[name] = value
+                                    }
+                                }
+                            }
                         }
                     }
 
