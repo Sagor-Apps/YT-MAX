@@ -32,7 +32,7 @@ android {
       val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
       storeFile = file(keystorePath)
       storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "release"
+      keyAlias = System.getenv("KEY_ALIAS") ?: "release"
       keyPassword = System.getenv("KEY_PASSWORD")
     }
     create("debugConfig") {
