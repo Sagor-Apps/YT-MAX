@@ -146,11 +146,18 @@ class YtMaxCacheManager @Inject constructor(
         }
     }
 
-    val upstreamDataSourceFactory: DataSource.Factory by lazy {
-        val httpFactory = OkHttpDataSource.Factory(okHttpClient)
-            .setUserAgent(OkHttpExtractorDownloader.USER_AGENT)
-        DefaultDataSource.Factory(context, httpFactory)
-    }
+    // NOT `by lazy`: this must be rebuilt per call so it always picks up whichever
+    // User-Agent the most recent extraction used (OkHttpExtractorDownloader tracks this).
+    // Using one fixed User-Agent for every stream caused HTTP 403s whenever the extractor
+    // had switched to a non-default client (e.g. ANDROID/IOS) to fetch that video's streams.
+    val upstreamDataSourceFactory: DataSource.Factory
+        get() {
+            val matchingUserAgent = OkHttpExtractorDownloader.lastKnownStreamingUserAgent
+                ?: OkHttpExtractorDownloader.USER_AGENT
+            val httpFactory = OkHttpDataSource.Factory(okHttpClient)
+                .setUserAgent(matchingUserAgent)
+            return DefaultDataSource.Factory(context, httpFactory)
+        }
 
     fun buildReadWriteCacheDataSourceFactory(): CacheDataSource.Factory {
         val hasSpace = hasEnoughStorageForCaching()
