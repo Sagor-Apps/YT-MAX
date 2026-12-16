@@ -45,20 +45,34 @@ class OkHttpExtractorDownloader(
         val builder = okhttp3.Request.Builder()
             .url(url)
             .method(httpMethod, body)
-            .header("User-Agent", USER_AGENT)
 
         // Apply stored cookies for YouTube domains if not explicitly set
         if (!headers.containsKey("Cookie") && url.contains("youtube.com", ignoreCase = true)) {
             cookieStore["youtube.com"]?.let { builder.header("Cookie", it) }
         }
 
+        // Apply every header the extractor itself set for this specific request
+        // (this includes a per-client User-Agent, e.g. for ANDROID/IOS client spoofing —
+        // overriding it broke the match between the client declared in the request body
+        // and the client implied by the User-Agent, which YouTube uses to reject requests).
         headers.forEach { (headerName, headerValues) ->
-            if (!headerName.equals("User-Agent", ignoreCase = true)) {
-                builder.removeHeader(headerName)
-                headerValues.forEach { value ->
-                    builder.addHeader(headerName, value)
-                }
+            builder.removeHeader(headerName)
+            headerValues.forEach { value ->
+                builder.addHeader(headerName, value)
             }
+        }
+
+        // Only fall back to our default desktop User-Agent if the extractor didn't set one.
+        val extractorUserAgent = headers.entries
+            .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+            ?.value?.firstOrNull()
+        if (extractorUserAgent == null) {
+            builder.header("User-Agent", USER_AGENT)
+        } else if (url.contains("youtubei/v1/player", ignoreCase = true)) {
+            // This is the call that returns the direct video/audio CDN URLs. The CDN checks
+            // the playback request's User-Agent against the client this UA identifies
+            // (e.g. ANDROID/IOS), so remember it for YtMaxCacheManager's playback requests.
+            lastKnownStreamingUserAgent = extractorUserAgent
         }
 
         var lastIoException: IOException? = null
@@ -101,5 +115,12 @@ class OkHttpExtractorDownloader(
     companion object {
         const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+
+        // Updated whenever the extractor calls the player endpoint with a non-default
+        // (e.g. ANDROID/IOS client) User-Agent. YtMaxCacheManager reads this so that the
+        // actual stream playback request matches the client the stream URL was issued to.
+        @Volatile
+        var lastKnownStreamingUserAgent: String? = null
+            private set
     }
 }
