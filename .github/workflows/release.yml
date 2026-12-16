@@ -23,15 +23,26 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Check keystore secret
+        id: keystore_check
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "has_keystore=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_keystore=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Decode Release Keystore
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        if: steps.keystore_check.outputs.has_keystore == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
           echo "$KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
 
       - name: Create fallback debug-compatible release keystore if secret omitted
-        if: ${{ secrets.KEYSTORE_BASE64 == '' }}
+        if: steps.keystore_check.outputs.has_keystore == 'false'
         run: |
           keytool -genkeypair -v -keystore my-upload-key.jks -alias upload \
             -keyalg RSA -keysize 2048 -validity 10000 \
