@@ -83,6 +83,15 @@ interface DownloadDao {
         updatedAt: Long = System.currentTimeMillis()
     )
 
+    @Query("UPDATE download_items SET status = 'QUEUED', errorMessage = NULL, updatedAt = :updatedAt WHERE status IN ('DOWNLOADING', 'MUXING')")
+    suspend fun recoverInterruptedDownloads(updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE download_items SET status = 'PAUSED', updatedAt = :updatedAt WHERE status IN ('QUEUED', 'DOWNLOADING')")
+    suspend fun pauseAllActive(updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE download_items SET status = 'QUEUED', errorMessage = NULL, updatedAt = :updatedAt WHERE status IN ('PAUSED', 'FAILED')")
+    suspend fun resumeAllPausedOrFailed(updatedAt: Long = System.currentTimeMillis())
+
     @Query("DELETE FROM download_items WHERE id = :id")
     suspend fun deleteById(id: Long)
 }

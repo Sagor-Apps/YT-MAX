@@ -20,16 +20,24 @@ import com.example.domain.model.DownloadStatus
 import com.example.domain.model.VideoItem
 import com.example.domain.model.VideoStreamOption
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -39,8 +47,39 @@ class DownloadManagerController @Inject constructor(
     private val downloadDao: DownloadDao,
     private val settingsDataStore: SettingsDataStore
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exceptionHandler = CoroutineExceptionHandler { _, _ -> }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     private val workManager = WorkManager.getInstance(context)
+    private val scheduleMutex = Mutex()
+
+    // In-memory cancellation/pause registry so DownloadWorker never polls SQLite in its I/O loop
+    private val stopRequestedIds = ConcurrentHashMap<Long, Boolean>()
+
+    private val _downloadSpeeds = MutableStateFlow<Map<Long, Long>>(emptyMap())
+    val downloadSpeeds: StateFlow<Map<Long, Long>> = _downloadSpeeds.asStateFlow()
+
+    fun markActive(downloadId: Long) {
+        stopRequestedIds.remove(downloadId)
+    }
+
+    fun markStopRequested(downloadId: Long) {
+        stopRequestedIds[downloadId] = true
+    }
+
+    fun shouldStop(downloadId: Long): Boolean = stopRequestedIds[downloadId] == true
+
+    fun updateSpeed(downloadId: Long, bytesPerSec: Long) {
+        _downloadSpeeds.update { current ->
+            if (current[downloadId] == bytesPerSec) current
+            else current + (downloadId to bytesPerSec.coerceAtLeast(0L))
+        }
+    }
+
+    fun clearSpeed(downloadId: Long) {
+        _downloadSpeeds.update { current ->
+            if (downloadId !in current) current else current - downloadId
+        }
+    }
 
     fun observeAllDownloads(): Flow<List<DownloadItem>> = downloadDao.observeAll().map { list ->
         list.map {
@@ -101,22 +140,44 @@ class DownloadManagerController @Inject constructor(
                 totalBytes = estTotal
             )
         )
+        markActive(id)
         scheduleNextEligibleDownloads()
         return id
     }
 
     suspend fun pauseDownload(downloadId: Long) {
+        markStopRequested(downloadId)
+        clearSpeed(downloadId)
         downloadDao.updateStatus(downloadId, DownloadStatus.PAUSED)
         workManager.cancelUniqueWork(uniqueWorkName(downloadId))
         scheduleNextEligibleDownloads()
     }
 
     suspend fun resumeOrRetryDownload(downloadId: Long) {
+        markActive(downloadId)
         downloadDao.updateStatus(downloadId, DownloadStatus.QUEUED, errorMessage = null)
         scheduleNextEligibleDownloads()
     }
 
+    suspend fun pauseAllDownloads() {
+        val active = downloadDao.getActiveDownloads()
+        active.forEach { dl ->
+            markStopRequested(dl.id)
+            workManager.cancelUniqueWork(uniqueWorkName(dl.id))
+        }
+        _downloadSpeeds.value = emptyMap()
+        downloadDao.pauseAllActive()
+    }
+
+    suspend fun resumeAllDownloads() {
+        stopRequestedIds.clear()
+        downloadDao.resumeAllPausedOrFailed()
+        scheduleNextEligibleDownloads()
+    }
+
     suspend fun cancelAndDeleteDownload(downloadId: Long) = withContext(Dispatchers.IO) {
+        markStopRequested(downloadId)
+        clearSpeed(downloadId)
         downloadDao.updateStatus(downloadId, DownloadStatus.CANCELLED)
         workManager.cancelUniqueWork(uniqueWorkName(downloadId))
         val entity = downloadDao.getById(downloadId)
@@ -166,18 +227,33 @@ class DownloadManagerController @Inject constructor(
 
     fun resumePendingOnAppStart() {
         scope.launch {
+            // Re-queue any downloads interrupted by a crash/kill while keeping their byte progress intact
+            downloadDao.recoverInterruptedDownloads()
             scheduleNextEligibleDownloads()
         }
     }
 
-    private suspend fun scheduleNextEligibleDownloads() {
+    suspend fun onWorkerFinished(downloadId: Long) {
+        clearSpeed(downloadId)
+        scheduleNextEligibleDownloads()
+    }
+
+    private suspend fun scheduleNextEligibleDownloads() = scheduleMutex.withLock {
         val settings = settingsDataStore.settings.first()
         val all = downloadDao.getActiveDownloads()
-        val runningCount = all.count { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.MUXING }
+        val runningCount = all.count {
+            (it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.MUXING) &&
+                !shouldStop(it.id)
+        }
         val slotsAvailable = (settings.maxConcurrentDownloads - runningCount).coerceAtLeast(0)
-        if (slotsAvailable == 0) return
+        if (slotsAvailable == 0) return@withLock
 
-        val queued = all.filter { it.status == DownloadStatus.QUEUED }.take(slotsAvailable)
+        val queued = all
+            .filter { it.status == DownloadStatus.QUEUED && !shouldStop(it.id) }
+            .sortedBy { it.createdAt }
+            .take(slotsAvailable)
+        if (queued.isEmpty()) return@withLock
+
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(
                 if (settings.downloadWifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
@@ -185,13 +261,14 @@ class DownloadManagerController @Inject constructor(
             .build()
 
         queued.forEach { dl ->
+            markActive(dl.id)
             val request = OneTimeWorkRequestBuilder<DownloadWorker>()
                 .setConstraints(constraints)
                 .setInputData(Data.Builder().putLong(DownloadWorker.KEY_DOWNLOAD_ID, dl.id).build())
                 .build()
             workManager.enqueueUniqueWork(
                 uniqueWorkName(dl.id),
-                ExistingWorkPolicy.KEEP,
+                ExistingWorkPolicy.REPLACE,
                 request
             )
         }

@@ -26,10 +26,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,8 +63,16 @@ fun DownloadsScreen(
 ) {
     val context = LocalContext.current
     val downloads by viewModel.downloads.collectAsStateWithLifecycle()
+    val downloadSpeeds by viewModel.downloadSpeeds.collectAsStateWithLifecycle()
     val storageUsed by viewModel.totalStorageUsedBytes.collectAsStateWithLifecycle()
     var pendingExportId by remember { mutableStateOf<Long?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(Unit) {
+        viewModel.uiMessages.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
 
     val safFolderLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -85,7 +96,15 @@ fun DownloadsScreen(
         pendingExportId = null
     }
 
+    val hasActiveDownloads = downloads.any {
+        it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED
+    }
+    val hasPausedOrFailed = downloads.any {
+        it.status == DownloadStatus.PAUSED || it.status == DownloadStatus.FAILED
+    }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -102,6 +121,24 @@ fun DownloadsScreen(
                     if (onBack != null) {
                         IconButton(onClick = onBack) {
                             Icon(IconsaxBroken.ArrowLeft, stringResource(R.string.action_back))
+                        }
+                    }
+                },
+                actions = {
+                    if (hasActiveDownloads) {
+                        IconButton(
+                            onClick = viewModel::pauseAll,
+                            modifier = Modifier.testTag("downloads_pause_all_btn")
+                        ) {
+                            Icon(IconsaxBroken.Pause, stringResource(R.string.action_pause))
+                        }
+                    }
+                    if (hasPausedOrFailed) {
+                        IconButton(
+                            onClick = viewModel::resumeAll,
+                            modifier = Modifier.testTag("downloads_resume_all_btn")
+                        ) {
+                            Icon(IconsaxBroken.Play, stringResource(R.string.action_resume))
                         }
                     }
                 }
@@ -121,7 +158,8 @@ fun DownloadsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize().padding(padding)
             ) {
-                items(downloads, key = { it.id }) { item ->
+                items(downloads.distinctBy { it.id }, key = { it.id }) { item ->
+                    val speedBps = downloadSpeeds[item.id] ?: 0L
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainer,
                         shape = RoundedCornerShape(16.dp),
@@ -154,8 +192,17 @@ fun DownloadsScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Spacer(Modifier.height(3.dp))
+                                    val statusLabel = when (item.status) {
+                                        DownloadStatus.QUEUED -> "Queued"
+                                        DownloadStatus.DOWNLOADING -> "Downloading"
+                                        DownloadStatus.MUXING -> "Muxing"
+                                        DownloadStatus.PAUSED -> "Paused"
+                                        DownloadStatus.COMPLETED -> "Ready Offline"
+                                        DownloadStatus.FAILED -> "Failed"
+                                        DownloadStatus.CANCELLED -> "Cancelled"
+                                    }
                                     Text(
-                                        text = "${item.qualityLabel} • ${item.status.name}",
+                                        text = "${item.qualityLabel} • $statusLabel",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -171,15 +218,29 @@ fun DownloadsScreen(
                                 }
                             }
 
-                            if (item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.MUXING || item.status == DownloadStatus.QUEUED) {
+                            val showProgress = item.status == DownloadStatus.DOWNLOADING ||
+                                item.status == DownloadStatus.MUXING ||
+                                item.status == DownloadStatus.QUEUED ||
+                                ((item.status == DownloadStatus.PAUSED || item.status == DownloadStatus.FAILED) &&
+                                    (item.progress > 0 || item.downloadedBytes > 0L))
+
+                            if (showProgress) {
                                 Spacer(Modifier.height(8.dp))
                                 LinearProgressIndicator(
                                     progress = { (item.progress / 100f).coerceIn(0f, 1f) },
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 Spacer(Modifier.height(4.dp))
+                                val sizeLabel = if (item.totalBytes > 0L) {
+                                    "${YtMaxFormatters.formatBytes(item.downloadedBytes)} / ${YtMaxFormatters.formatBytes(item.totalBytes)}"
+                                } else {
+                                    YtMaxFormatters.formatBytes(item.downloadedBytes)
+                                }
+                                val speedSuffix = if (item.status == DownloadStatus.DOWNLOADING && speedBps > 0L) {
+                                    " • ${YtMaxFormatters.formatBytes(speedBps)}/s"
+                                } else ""
                                 Text(
-                                    text = "${item.progress}% • ${YtMaxFormatters.formatBytes(item.downloadedBytes)}",
+                                    text = "${item.progress}% • $sizeLabel$speedSuffix",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

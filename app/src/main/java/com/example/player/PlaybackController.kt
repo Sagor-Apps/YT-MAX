@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.annotation.OptIn
-import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -44,6 +43,7 @@ import com.example.domain.model.VideoStreamOption
 import com.example.util.NetworkMonitor
 import com.example.util.YtMaxFormatters
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -107,7 +107,16 @@ class PlaybackController @Inject constructor(
     private val settingsDataStore: SettingsDataStore,
     private val networkMonitor: NetworkMonitor
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        _uiState.update {
+            it.copy(
+                isLoading = false,
+                isBuffering = false,
+                error = it.error ?: AppError.Unknown(throwable.localizedMessage ?: "Playback error")
+            )
+        }
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
 
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
@@ -121,6 +130,8 @@ class PlaybackController @Inject constructor(
     private var sleepTimerJob: Job? = null
     private var loadJob: Job? = null
     private var expiryRetryAttempted = false
+    @Volatile
+    private var isAppInForeground = true
     private val skippedSegmentIds = mutableSetOf<String>()
 
     init {
@@ -158,10 +169,15 @@ class PlaybackController @Inject constructor(
     }
 
     private fun startPlaybackServiceIfNeeded() {
+        if (PlaybackService.isRunning || !isAppInForeground) return
         runCatching {
             val intent = Intent(context, PlaybackService::class.java)
-            ContextCompat.startForegroundService(context, intent)
+            context.startService(intent)
         }
+    }
+
+    fun onAppForegrounded() {
+        isAppInForeground = true
     }
 
     fun playVideo(
@@ -265,9 +281,13 @@ class PlaybackController @Inject constructor(
     fun dismissMiniPlayer() {
         saveCurrentPositionSync()
         cacheManager.cancelPreload()
+        loadJob?.cancel()
         exoPlayer?.stop()
         exoPlayer?.clearMediaItems()
         positionTickerJob?.cancel()
+        runCatching {
+            context.stopService(Intent(context, PlaybackService::class.java))
+        }
         _uiState.update { PlayerUiState() }
     }
 
@@ -766,6 +786,7 @@ class PlaybackController @Inject constructor(
     }
 
     fun onAppBackgrounded() {
+        isAppInForeground = false
         saveCurrentPositionSync()
         if (!settings.backgroundPlayEnabled && !_uiState.value.isInPipMode) {
             exoPlayer?.pause()

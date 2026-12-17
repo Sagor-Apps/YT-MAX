@@ -271,11 +271,11 @@ fun PlayerVideoSurface(
                     if (view.player !== player) view.player = player
                     view.resizeMode = resizeMode
                 },
+                onRelease = { view ->
+                    view.player = null
+                },
                 modifier = Modifier.fillMaxSize()
             )
-            DisposableEffect(Unit) {
-                onDispose { }
-            }
         }
 
         // Buffering / Loading Spinner

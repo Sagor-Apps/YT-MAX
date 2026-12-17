@@ -1,6 +1,7 @@
 package com.example.ui.screens.downloads
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -11,8 +12,11 @@ import com.example.domain.model.VideoItem
 import com.example.player.PlaybackController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -28,6 +32,11 @@ class DownloadsViewModel @Inject constructor(
 
     val downloads: StateFlow<List<DownloadItem>> = downloadManagerController.observeAllDownloads()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val downloadSpeeds: StateFlow<Map<Long, Long>> = downloadManagerController.downloadSpeeds
+
+    private val _uiMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val uiMessages: SharedFlow<String> = _uiMessages.asSharedFlow()
 
     val totalStorageUsedBytes: StateFlow<Long> = downloads.map { list ->
         list.filter { it.status == DownloadStatus.COMPLETED }.sumOf { item ->
@@ -62,13 +71,24 @@ class DownloadsViewModel @Inject constructor(
 
     fun pause(id: Long) { viewModelScope.launch { downloadManagerController.pauseDownload(id) } }
     fun resumeOrRetry(id: Long) { viewModelScope.launch { downloadManagerController.resumeOrRetryDownload(id) } }
+    fun pauseAll() { viewModelScope.launch { downloadManagerController.pauseAllDownloads() } }
+    fun resumeAll() { viewModelScope.launch { downloadManagerController.resumeAllDownloads() } }
     fun delete(id: Long) { viewModelScope.launch { downloadManagerController.cancelAndDeleteDownload(id) } }
 
     fun share(item: DownloadItem) {
-        val intent = downloadManagerController.buildShareIntent(item) ?: return
-        context.startActivity(
-            android.content.Intent.createChooser(intent, "Share media").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
+        val intent = downloadManagerController.buildShareIntent(item)
+        if (intent == null) {
+            _uiMessages.tryEmit("Downloaded file not found")
+            return
+        }
+        runCatching {
+            val chooser = Intent.createChooser(intent, "Share media").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+        }.onFailure {
+            _uiMessages.tryEmit("No app available to share media")
+        }
     }
 
     fun exportToSaf(downloadId: Long, treeUri: Uri, onComplete: (Boolean) -> Unit) {

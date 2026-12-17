@@ -133,16 +133,18 @@ fun YtMaxApp(
             }
             else -> {
                 val vid = YtMaxFormatters.extractVideoId(raw)
-                val canonical = YtMaxFormatters.canonicalWatchUrl(raw)
-                playbackController.playVideo(
-                    video = VideoItem(
-                        id = vid,
-                        url = canonical,
-                        title = "Loading…",
-                        channelName = ""
-                    ),
-                    expandPlayer = true
-                )
+                if (vid.isNotBlank()) {
+                    val canonical = YtMaxFormatters.canonicalWatchUrl(raw)
+                    playbackController.playVideo(
+                        video = VideoItem(
+                            id = vid,
+                            url = canonical,
+                            title = "Loading…",
+                            channelName = ""
+                        ),
+                        expandPlayer = true
+                    )
+                }
             }
         }
         onDeepLinkConsumed()

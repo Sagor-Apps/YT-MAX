@@ -203,7 +203,7 @@ fun SearchScreen(
         when {
             suggestions.isNotEmpty() && resultsState == null -> {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(suggestions) { sug ->
+                    items(suggestions.distinct(), key = { "sug_$it" }) { sug ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -241,7 +241,7 @@ fun SearchScreen(
                                 }
                             }
                         }
-                        items(history, key = { it }) { item ->
+                        items(history.distinct(), key = { "hist_$it" }) { item ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -284,8 +284,15 @@ fun SearchScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
+                    val uniqueResults = items.distinctBy { res ->
+                        when (res) {
+                            is SearchResultItem.Video -> "v_${res.item.id}"
+                            is SearchResultItem.Channel -> "c_${res.item.url}"
+                            is SearchResultItem.Playlist -> "p_${res.item.url}"
+                        }
+                    }
                     items(
-                        items = items,
+                        items = uniqueResults,
                         key = { res ->
                             when (res) {
                                 is SearchResultItem.Video -> "v_${res.item.id}"

@@ -44,8 +44,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -252,28 +254,43 @@ fun PlayerScreen(
     }
 
     val player = remember { viewModel.playbackController.getOrCreatePlayer() }
+    val latestUiState by rememberUpdatedState(uiState)
+    val latestSettings by rememberUpdatedState(settings)
+    val latestFullscreen by rememberUpdatedState(isFullscreen)
 
-    if (isFullscreen || uiState.isInPipMode) {
-        Box(modifier = Modifier.fillMaxSize()) {
+    val sharedVideoSurface = remember(player) {
+        movableContentOf<Modifier> { surfaceModifier ->
             PlayerVideoSurface(
                 player = player,
-                uiState = uiState,
-                isFullscreen = isFullscreen,
-                pipAllowed = settings.pipEnabled,
+                uiState = latestUiState,
+                isFullscreen = latestFullscreen,
+                pipAllowed = latestSettings.pipEnabled,
                 onTogglePlayPause = viewModel::togglePlayPause,
                 onSeekTo = viewModel::seekTo,
                 onSeekBy = viewModel::seekBy,
                 onSetSpeed = viewModel::setSpeed,
-                onMinimize = { setFullscreen(false) },
-                onToggleFullscreen = { setFullscreen(false) },
+                onMinimize = {
+                    if (latestFullscreen) {
+                        setFullscreen(false)
+                    } else {
+                        viewModel.setExpanded(false)
+                    }
+                },
+                onToggleFullscreen = { setFullscreen(!latestFullscreen) },
                 onEnterPip = onEnterPip,
                 onOpenQuality = { showQualitySheet = true },
                 onOpenSpeed = { showSpeedSheet = true },
                 onOpenSubtitles = { showSubtitlesSheet = true },
                 onToggleAudioOnly = viewModel::toggleAudioOnly,
                 onSkipSegment = viewModel::skipSegment,
-                modifier = Modifier.fillMaxSize()
+                modifier = surfaceModifier
             )
+        }
+    }
+
+    if (isFullscreen || uiState.isInPipMode) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            sharedVideoSurface(Modifier.fillMaxSize())
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
@@ -292,24 +309,7 @@ fun PlayerScreen(
                 .statusBarsPadding()
                 .padding(bottom = innerPadding.calculateBottomPadding())
         ) {
-            PlayerVideoSurface(
-                player = player,
-                uiState = uiState,
-                isFullscreen = false,
-                pipAllowed = settings.pipEnabled,
-                onTogglePlayPause = viewModel::togglePlayPause,
-                onSeekTo = viewModel::seekTo,
-                onSeekBy = viewModel::seekBy,
-                onSetSpeed = viewModel::setSpeed,
-                onMinimize = { viewModel.setExpanded(false) },
-                onToggleFullscreen = { setFullscreen(true) },
-                onEnterPip = onEnterPip,
-                onOpenQuality = { showQualitySheet = true },
-                onOpenSpeed = { showSpeedSheet = true },
-                onOpenSubtitles = { showSubtitlesSheet = true },
-                onToggleAudioOnly = viewModel::toggleAudioOnly,
-                onSkipSegment = viewModel::skipSegment
-            )
+            sharedVideoSurface(Modifier.fillMaxWidth())
 
             val details = uiState.streamDetails
             if (uiState.error != null && details == null) {

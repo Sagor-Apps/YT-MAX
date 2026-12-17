@@ -123,7 +123,11 @@ class StreamRepository @Inject constructor(
                     UiResult.Success(items)
                 } else {
                     val fallback = fetchTrendingFallbackSearch(service, category)
-                    UiResult.Success(fallback)
+                    if (fallback.isNotEmpty()) {
+                        UiResult.Success(fallback)
+                    } else {
+                        UiResult.Error(AppError.ExtractionFailed("No trending videos available"))
+                    }
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -145,8 +149,8 @@ class StreamRepository @Inject constructor(
 
     private fun fetchKioskVideos(service: StreamingService, kioskId: String): List<VideoItem> {
         val kioskList = service.kioskList
-        val handler = kioskList.getListLinkHandlerFactoryByType(kioskId)?.fromId(kioskId)
-            ?: kioskList.defaultKioskExtractor.linkHandler
+        val factory = kioskList.getListLinkHandlerFactoryByType(kioskId) ?: return emptyList()
+        val handler = factory.fromId(kioskId)
         val info = KioskInfo.getInfo(service, handler.url)
         return info.relatedItems.filterIsInstance<StreamInfoItem>().map { it.toDomain() }
     }

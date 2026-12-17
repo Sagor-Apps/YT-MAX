@@ -39,10 +39,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -187,7 +189,9 @@ class YtMaxCacheManager @Inject constructor(
         evictor.updateMaxSize(maxBytes)
     }
 
-    fun totalCacheBytes(): Long = simpleCache.cacheSpace
+    suspend fun totalCacheBytes(): Long = withContext(Dispatchers.IO) {
+        runCatching { simpleCache.cacheSpace }.getOrDefault(0L)
+    }
 
     fun hasEnoughStorageForCaching(): Boolean {
         return runCatching {
@@ -197,7 +201,9 @@ class YtMaxCacheManager @Inject constructor(
     }
 
     fun getCachedBytesForKey(cacheKey: String): Long {
-        return simpleCache.getCachedBytes(cacheKey, 0L, Long.MAX_VALUE)
+        return runCatching {
+            simpleCache.getCachedBytes(cacheKey, 0L, Long.MAX_VALUE)
+        }.getOrDefault(0L)
     }
 
     fun isKeyFullyCached(cacheKey: String, expectedTotalBytes: Long): Boolean {
@@ -350,6 +356,8 @@ class YtMaxCacheManager @Inject constructor(
     ) {
         preloadJob?.cancel()
         preloadJob = scope.launch {
+            // Allow active ExoPlayer stream to settle first so CacheWriter never contends on initial spans
+            delay(4_000L)
             if (!hasEnoughStorageForCaching()) {
                 _lowStorageWarning.value = true
                 return@launch
@@ -361,20 +369,24 @@ class YtMaxCacheManager @Inject constructor(
             try {
                 if (audioStream != null) {
                     val audioKey = YtMaxFormatters.buildCacheKey(videoId, audioStream.itag, "audio")
-                    val audioSpec = DataSpec.Builder()
-                        .setUri(audioStream.url)
-                        .setKey(audioKey)
-                        .build()
-                    CacheWriter(factory.createDataSource(), audioSpec, null, null).cache()
+                    if (!isKeyFullyCached(audioKey, audioStream.approxSizeBytes)) {
+                        val audioSpec = DataSpec.Builder()
+                            .setUri(audioStream.url)
+                            .setKey(audioKey)
+                            .build()
+                        CacheWriter(factory.createDataSource(), audioSpec, null, null).cache()
+                    }
                 }
                 if (videoStream != null) {
                     val streamType = if (videoStream.isVideoOnly) "video" else "muxed"
                     val videoKey = YtMaxFormatters.buildCacheKey(videoId, videoStream.itag, streamType)
-                    val videoSpec = DataSpec.Builder()
-                        .setUri(videoStream.url)
-                        .setKey(videoKey)
-                        .build()
-                    CacheWriter(factory.createDataSource(), videoSpec, null, null).cache()
+                    if (!isKeyFullyCached(videoKey, videoStream.approxSizeBytes)) {
+                        val videoSpec = DataSpec.Builder()
+                            .setUri(videoStream.url)
+                            .setKey(videoKey)
+                            .build()
+                        CacheWriter(factory.createDataSource(), videoSpec, null, null).cache()
+                    }
                 }
                 val totalNow = (videoStream?.let {
                     val st = if (it.isVideoOnly) "video" else "muxed"
@@ -385,7 +397,7 @@ class YtMaxCacheManager @Inject constructor(
                 cachedStreamDao.updateCacheStats(videoId, totalNow, isFullyCached = true)
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 // Best-effort preload; partial spans remain reusable in SimpleCache
             }
         }
@@ -425,7 +437,7 @@ class YtMaxCacheManager @Inject constructor(
                     lastPlayedAt = entity.lastPlayedAt
                 )
             }
-        }
+        }.flowOn(Dispatchers.IO)
     }
 
     suspend fun removeCachedVideo(videoId: String) = withContext(Dispatchers.IO) {

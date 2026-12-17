@@ -81,6 +81,11 @@ class MainActivity : ComponentActivity() {
         playbackController.setInPipMode(isInPictureInPictureMode)
     }
 
+    override fun onStart() {
+        super.onStart()
+        playbackController.onAppForegrounded()
+    }
+
     override fun onStop() {
         super.onStop()
         playbackController.onAppBackgrounded()

@@ -237,8 +237,15 @@ fun ChannelScreen(
                                         )
                                     }
                                 } else {
+                                    val uniqueItems = itemsRes.data.distinctBy { item ->
+                                        when (item) {
+                                            is SearchResultItem.Video -> "v_${item.item.id}"
+                                            is SearchResultItem.Channel -> "c_${item.item.url}"
+                                            is SearchResultItem.Playlist -> "p_${item.item.url}"
+                                        }
+                                    }
                                     items(
-                                        items = itemsRes.data,
+                                        items = uniqueItems,
                                         key = { item ->
                                             when (item) {
                                                 is SearchResultItem.Video -> "v_${item.item.id}"

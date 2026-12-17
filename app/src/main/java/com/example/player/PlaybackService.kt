@@ -23,6 +23,7 @@ class PlaybackService : MediaSessionService() {
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
             .setChannelId(CHANNEL_ID)
             .setChannelName(R.string.notif_channel_playback)
@@ -49,6 +50,13 @@ class PlaybackService : MediaSessionService() {
         return mediaSession
     }
 
+    @OptIn(UnstableApi::class)
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        runCatching {
+            super.onUpdateNotification(session, startInForegroundRequired)
+        }
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player
         if (player == null || !player.playWhenReady || !playbackController.isBackgroundPlayEnabled()) {
@@ -58,6 +66,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        isRunning = false
         mediaSession?.run {
             release()
         }
@@ -67,5 +76,8 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         const val CHANNEL_ID = "ytmax_playback_channel"
+        @Volatile
+        var isRunning: Boolean = false
+            private set
     }
 }

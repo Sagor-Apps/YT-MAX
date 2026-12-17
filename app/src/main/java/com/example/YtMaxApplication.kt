@@ -17,6 +17,7 @@ import com.example.data.download.SubscriptionRefreshWorker
 import com.example.data.repository.LibraryRepository
 import com.example.player.PlaybackService
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,7 +37,8 @@ class YtMaxApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var downloadManagerController: DownloadManagerController
 
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exceptionHandler = CoroutineExceptionHandler { _, _ -> }
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
@@ -47,8 +49,8 @@ class YtMaxApplication : Application(), Configuration.Provider {
         super.onCreate()
         createNotificationChannels()
         appScope.launch {
-            libraryRepository.ensureWatchLaterExists()
-            downloadManagerController.resumePendingOnAppStart()
+            runCatching { libraryRepository.ensureWatchLaterExists() }
+            runCatching { downloadManagerController.resumePendingOnAppStart() }
         }
         schedulePeriodicSubscriptionRefresh()
     }
