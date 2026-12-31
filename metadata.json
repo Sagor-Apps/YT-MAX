@@ -1,0 +1,6 @@
+{
+  "name": "YT Max",
+  "description": "Personal, ad-free YouTube client powered by NewPipeExtractor, Media3, smart playback caching, offline downloads, SponsorBlock, and advanced local playlists.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
